@@ -109,6 +109,13 @@ public class AcceptService extends AccessibilityService {
     final Runnable hideTrip = this::removeTrip;
     long lastClick, lastRun, autoTapUntil, pendingUntil;
     String pendingKey = "";
+    final java.util.Map<String, Long> acceptedAt = new java.util.HashMap<>(); // ride key -> when it was accepted
+
+    /** True if this same ride (same fare and distances) was accepted in the last two minutes. */
+    boolean recentlyAccepted(String key, long now) {
+        Long t = acceptedAt.get(key);
+        return t != null && now - t < 120000;
+    }
     final Set<String> alerted = new HashSet<>(), skipped = new HashSet<>();
     List<Card> lastCards = new ArrayList<>();
     final List<ChipView> chips = new ArrayList<>();
@@ -293,12 +300,13 @@ public class AcceptService extends AccessibilityService {
         boolean cooling = auto && now - lastClick < MainActivity.pref(sp, "cool", 4) * 1000;
         if (auto && !cooling)
             for (Card c : cards)
-                if (c.accept != null && c.reason == null && (pick == null || better(c, pick, PrefsGuard.getInt(sp, "sort", 0)))) pick = c;
+                if (c.accept != null && c.reason == null && !recentlyAccepted(c.key, now) && (pick == null || better(c, pick, PrefsGuard.getInt(sp, "sort", 0)))) pick = c;
         for (Card c : cards) {
             boolean pending = c.key.equals(pendingKey) && now < pendingUntil; // chosen already, waiting out the response delay
             c.statusGood = c == pick || pending;
             if (!auto) c.status = I18n.t(sp, "Auto-accept is paused");
             else if (c == pick || pending) c.status = I18n.t(sp, "Accepting this ride") + (c.dist > 0 ? "  ·  " + I18n.t(sp, "Score") + " " + MainActivity.score(sp, c.fare, c.dist, c.type) : "");
+            else if (recentlyAccepted(c.key, now)) c.status = I18n.t(sp, "Already accepted");
             else if (c.reason != null) c.status = c.reason;
             else if (c.accept == null) c.status = I18n.t(sp, "Accept button not visible");
             else if (cooling) c.status = I18n.t(sp, "Waiting after the last accept");
@@ -323,7 +331,8 @@ public class AcceptService extends AccessibilityService {
             long delay = near > 0 && chosen.pickup != null && chosen.pickup <= near ? 0 : (long) MainActivity.pref(sp, "delay", 300);
             lastClick = now; autoTapUntil = now + delay + 2500;
             pendingKey = chosen.key; pendingUntil = now + delay + 1500;
-            if (!pkg.equals(getPackageName())) { MainActivity.addHistory(sp, pkg, chosen.fare, chosen.pickup, chosen.drop, chosen.type); geocodePickup(sp, chosen.pickupAddr, chosen.fare); }
+            acceptedAt.put(chosen.key, now);
+            if (!pkg.equals(getPackageName())) { MainActivity.addRide(sp, pkg, chosen); geocodePickup(sp, chosen.pickupAddr, chosen.fare); }
             h.postDelayed(() -> tap(chosen.accept), delay);
             if (trip) h.postDelayed(() -> showTrip(chosen), delay + 700);
         } else if (reject && now - lastClick >= 4000) {
@@ -367,7 +376,9 @@ public class AcceptService extends AccessibilityService {
             a.inset(-slack, -slack);
             if (a.contains(r.centerX(), r.centerY())) {
                 lastClick = now;
-                if (!pkg.equals(getPackageName())) { MainActivity.addHistory(sp, pkg, c.fare, c.pickup, c.drop, c.type); geocodePickup(sp, c.pickupAddr, c.fare); }
+                if (recentlyAccepted(c.key, now)) return; // already saved
+                acceptedAt.put(c.key, now);
+                if (!pkg.equals(getPackageName())) { MainActivity.addRide(sp, pkg, c); geocodePickup(sp, c.pickupAddr, c.fare); }
                 if (sp.getBoolean("trip", true)) showTrip(c);
                 return;
             }

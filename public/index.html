@@ -16,15 +16,29 @@
   header img{width:40px;height:40px;border-radius:50%}
   header b{font-size:18px}
   header span{color:var(--subtle);font-size:14px;display:block;line-height:1.2}
-  .hero{display:grid;grid-template-columns:1.1fr .9fr;gap:40px;align-items:center;padding:40px 0 56px}
+  .hero{display:flex;flex-direction:column;align-items:center;text-align:center;padding:36px 0 40px}
   h1{font-size:44px;line-height:1.1;margin:0 0 16px;letter-spacing:-.02em}
-  .lead{color:var(--subtle);font-size:18px;margin:0 0 28px;max-width:34em}
+  .lead{color:var(--subtle);font-size:18px;margin:0 auto 28px;max-width:36em}
   .btn{display:inline-flex;align-items:center;gap:10px;background:var(--accent);color:#fff;text-decoration:none;font-weight:600;padding:14px 22px;border-radius:12px}
   .btn svg{fill:#fff}
   .note{color:var(--subtle);font-size:13px;margin-top:12px}
-  .shots{display:flex;gap:16px;justify-content:center}
-  .shots img{width:31%;max-width:210px;border-radius:22px;border:1px solid var(--line);box-shadow:0 12px 32px rgba(16,24,40,.14)}
-  .shots img:nth-child(2){margin-top:36px}
+  h1{max-width:18em}
+  /* endless, slow strip of every app screen */
+  .showcase{margin:0 0 56px;padding:8px 0 4px;overflow:hidden}
+  .showcase h2{text-align:center;margin-bottom:6px}
+  .showcase .sub{text-align:center;color:var(--subtle);margin:0 0 22px;font-size:15px}
+  .marquee{overflow:hidden;-webkit-mask-image:linear-gradient(90deg,transparent,#000 7%,#000 93%,transparent);mask-image:linear-gradient(90deg,transparent,#000 7%,#000 93%,transparent)}
+  .track{display:flex;width:max-content;animation:drift var(--dur,110s) linear infinite;will-change:transform}
+  .marquee:hover .track,.marquee.paused .track,.marquee:focus-within .track{animation-play-state:paused}
+  @keyframes drift{to{transform:translateX(-50%)}}
+  .shot{margin:0 24px 0 0;width:220px;flex:none}
+  .shot img{display:block;width:220px;height:auto;border-radius:26px;border:1px solid var(--line);box-shadow:0 14px 34px rgba(16,24,40,.18);background:var(--surface)}
+  .shot figcaption{margin-top:12px;text-align:center;font-size:14px;font-weight:600}
+  .ctl{display:flex;justify-content:center;margin-top:18px}
+  .ctl button{font:inherit;font-size:14px;font-weight:600;color:var(--accent);background:transparent;border:1px solid var(--line);border-radius:999px;padding:8px 18px;cursor:pointer}
+  .ctl button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  /* reduced motion: the strip starts paused and can be played with the button; it can also be swiped by hand */
+  @media(prefers-reduced-motion:reduce){.track{animation-play-state:paused}.marquee.go .track{animation-play-state:running}.marquee{overflow-x:auto;scrollbar-width:thin;-webkit-mask-image:none;mask-image:none}}
   h2{font-size:24px;margin:0 0 20px}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-bottom:56px}
   .card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px}
@@ -36,7 +50,7 @@
   ol.steps li{counter-increment:s;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 16px 16px 60px;position:relative}
   ol.steps li::before{content:counter(s);position:absolute;left:16px;top:14px;width:30px;height:30px;border-radius:50%;background:var(--soft);color:var(--accent);font-weight:700;display:grid;place-items:center}
   footer{border-top:1px solid var(--line);padding:24px 0 40px;color:var(--subtle);font-size:13px}
-  @media(max-width:820px){.hero{grid-template-columns:1fr;padding-top:16px}h1{font-size:34px}.grid{grid-template-columns:1fr}}
+  @media(max-width:820px){h1{font-size:34px}.grid{grid-template-columns:1fr}.shot,.shot img{width:190px}}
 </style>
 </head>
 <body>
@@ -56,13 +70,46 @@
       </a>
       <div class="note">Android 7.0 or later &middot; works with Rapido, Uber and Ola driver apps</div>
     </div>
-    <div class="shots">
-      <img src="/screen-welcome.png" alt="Welcome screen with a choice of seven languages">
-      <img src="/screen-chips.png" alt="A chip on every ride card and the trip details after accepting">
-      <img src="/screen-settings.png" alt="Settings: filters, Go To and Stay In, chip style, accessibility">
-    </div>
   </section>
+</div>
 
+<section class="showcase" aria-labelledby="see">
+  <h2 id="see">See it in action</h2>
+  <p class="sub">Real screens from the app. Hover or tap Pause to look closer.</p>
+  <div class="marquee" id="marquee" role="region" aria-label="Screens from the Vamsify app">
+    <div class="track">
+<!--MARQUEE-->
+      <figure class="shot"><img src="/shots/01.webp" alt="Welcome screen with a choice of seven languages" width="220" height="490"><figcaption>Pick your language</figcaption></figure>
+      <figure class="shot"><img src="/shots/02.webp" alt="Home screen with today&#x27;s earnings and the ongoing ride" width="220" height="490"><figcaption>Today at a glance</figcaption></figure>
+      <figure class="shot"><img src="/shots/03.webp" alt="Earnings chips on every ride card, each with a reason" width="220" height="490"><figcaption>A rating on every ride</figcaption></figure>
+      <figure class="shot"><img src="/shots/04.webp" alt="Trip details shown after a ride is accepted" width="220" height="490"><figcaption>Pickup, drop, what you keep</figcaption></figure>
+      <figure class="shot"><img src="/shots/05.webp" alt="Ride history with a weekly chart" width="220" height="490" loading="lazy"><figcaption>Every ride, saved</figcaption></figure>
+      <figure class="shot"><img src="/shots/06.webp" alt="Ride details with addresses, fare breakdown and what you keep" width="220" height="490" loading="lazy"><figcaption>Full details for any ride</figcaption></figure>
+      <figure class="shot"><img src="/shots/07.webp" alt="Money screen with earnings, expenses and profit" width="220" height="490" loading="lazy"><figcaption>Profit and loss</figcaption></figure>
+      <figure class="shot"><img src="/shots/08.webp" alt="Ride filters with four fields" width="220" height="490" loading="lazy"><figcaption>Your rules, four fields</figcaption></figure>
+      <figure class="shot"><img src="/shots/09.webp" alt="Settings menu with ten short entries" width="220" height="490" loading="lazy"><figcaption>Simple settings</figcaption></figure>
+      <figure class="shot"><img src="/shots/10.webp" alt="Chip style with a live preview, size and style choices" width="220" height="490" loading="lazy"><figcaption>Make the chip yours</figcaption></figure>
+      <figure class="shot"><img src="/shots/11.webp" alt="Accessibility settings" width="220" height="490" loading="lazy"><figcaption>Built for every driver</figcaption></figure>
+      <figure class="shot"><img src="/shots/12.webp" alt="Advanced settings list" width="220" height="490" loading="lazy"><figcaption>Advanced, only if you want it</figcaption></figure>
+      <figure class="shot dup" aria-hidden="true"><img src="/shots/01.webp" alt="" width="220" height="490" loading="lazy"><figcaption>Pick your language</figcaption></figure>
+      <figure class="shot dup" aria-hidden="true"><img src="/shots/02.webp" alt="" width="220" height="490" loading="lazy"><figcaption>Today at a glance</figcaption></figure>
+      <figure class="shot dup" aria-hidden="true"><img src="/shots/03.webp" alt="" width="220" height="490" loading="lazy"><figcaption>A rating on every ride</figcaption></figure>
+      <figure class="shot dup" aria-hidden="true"><img src="/shots/04.webp" alt="" width="220" height="490" loading="lazy"><figcaption>Pickup, drop, what you keep</figcaption></figure>
+      <figure class="shot dup" aria-hidden="true"><img src="/shots/05.webp" alt="" width="220" height="490" loading="lazy"><figcaption>Every ride, saved</figcaption></figure>
+      <figure class="shot dup" aria-hidden="true"><img src="/shots/06.webp" alt="" width="220" height="490" loading="lazy"><figcaption>Full details for any ride</figcaption></figure>
+      <figure class="shot dup" aria-hidden="true"><img src="/shots/07.webp" alt="" width="220" height="490" loading="lazy"><figcaption>Profit and loss</figcaption></figure>
+      <figure class="shot dup" aria-hidden="true"><img src="/shots/08.webp" alt="" width="220" height="490" loading="lazy"><figcaption>Your rules, four fields</figcaption></figure>
+      <figure class="shot dup" aria-hidden="true"><img src="/shots/09.webp" alt="" width="220" height="490" loading="lazy"><figcaption>Simple settings</figcaption></figure>
+      <figure class="shot dup" aria-hidden="true"><img src="/shots/10.webp" alt="" width="220" height="490" loading="lazy"><figcaption>Make the chip yours</figcaption></figure>
+      <figure class="shot dup" aria-hidden="true"><img src="/shots/11.webp" alt="" width="220" height="490" loading="lazy"><figcaption>Built for every driver</figcaption></figure>
+      <figure class="shot dup" aria-hidden="true"><img src="/shots/12.webp" alt="" width="220" height="490" loading="lazy"><figcaption>Advanced, only if you want it</figcaption></figure>
+<!--/MARQUEE-->
+    </div>
+  </div>
+  <div class="ctl"><button type="button" id="pause" aria-pressed="false">Pause</button></div>
+</section>
+
+<div class="wrap">
   <h2>What you get</h2>
   <section class="grid">
     <div class="card">
@@ -107,6 +154,21 @@
 
   <footer>Automating actions in driver apps may be against their terms and could lead to account suspension. Use at your own risk. &copy; Vamsify</footer>
 </div>
+<script>
+  (function () {
+    var m = document.getElementById("marquee"), b = document.getElementById("pause");
+    if (!m || !b) return;
+    var reduced = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) b.textContent = "Play"; // reduced motion: starts paused, the button plays it
+    b.addEventListener("click", function () {
+      var on;                              // on = the strip is moving after this click
+      if (reduced) on = m.classList.toggle("go");
+      else on = !m.classList.toggle("paused");
+      b.textContent = on ? "Pause" : "Play";
+      b.setAttribute("aria-pressed", on ? "false" : "true");
+    });
+  })();
+</script>
 </body>
 </html>
 

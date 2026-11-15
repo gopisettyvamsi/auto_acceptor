@@ -110,14 +110,10 @@ public class MainActivity extends Activity {
     static String fmtDist(SharedPreferences sp, double km) { return meters(sp) ? Math.round(km * 1000) + " m" : n2(km) + " km"; }
     static double parse(EditText e) { try { return Double.parseDouble(e.getText().toString()); } catch (Exception ex) { return 0; } }
 
-    void saveFilters(EditText[] f) {
+    void saveBasic(EditText[] f) { // fare, pickup limit, drop limit, earnings per km
         sp.edit().putString("fare", f[0].getText().toString())
             .putString("dist", n4(fromUi(sp, parse(f[1])))).putString("dropmax", n4(fromUi(sp, parse(f[2]))))
-            .putString("perkm", f[3].getText().toString())
-            .putString("rejlo", f[4].getText().toString()).putString("rejhi", f[5].getText().toString())
-            .putString("maxfare", f[6].getText().toString()).putString("mintrip", n4(fromUi(sp, parse(f[7])))).putString("maxtrip", n4(fromUi(sp, parse(f[8]))))
-            .putString("maxmins", f[9].getText().toString()).putString("minprofit", f[10].getText().toString()).putString("minnetkm", f[11].getText().toString())
-            .putString("minhr", f[12].getText().toString()).putString("dayrides", f[13].getText().toString()).putString("daykm", n4(fromUi(sp, parse(f[14])))).apply();
+            .putString("perkm", f[3].getText().toString()).apply();
     }
 
     /** Earnings per km over the whole trip (pickup + drop); matches the Rapido chip. NaN if unknown. */
@@ -161,21 +157,57 @@ public class MainActivity extends Activity {
 
     static class Ride {
         long t; String app, type; double fare; Double pickup, drop;
+        int mins = -1; double bonus; String status = "", pickupAddr = "", dropAddr = "";
         double km() { return (pickup == null ? 0 : pickup) + (drop == null ? 0 : drop); }
         double perKm() { return MainActivity.perKm(fare, pickup, drop); }
+        /** A ride is "ongoing" from the accept until the driver closes it, for at most three hours. */
+        boolean ongoing() { return "ongoing".equals(status) && System.currentTimeMillis() - t < 3L * 3600 * 1000; }
+        boolean cancelled() { return "cancelled".equals(status); }
+        String state() { return cancelled() ? "Cancelled" : ongoing() ? "Ongoing" : "Completed"; }
     }
 
-    // history: one record per line "time|app|fare|pickup|drop|type", newest first, capped at 1000
-    static void addHistory(SharedPreferences sp, String pkg, double fare, Double pickup, Double drop, String type) {
-        String rec = System.currentTimeMillis() + "|" + appName(pkg) + "|" + fare + "|"
-            + (pickup == null ? "" : pickup) + "|" + (drop == null ? "" : drop) + "|" + type;
+    // history: one record per line, newest first, capped at 1000 (fields: see addRide)
+    static String clean(String s) { return s == null ? "" : s.replace('|', ' ').replace('\n', ' ').replace('\r', ' ').trim(); }
+
+    /** Saves an accepted ride with everything shown on its card, newest first: "time|app|fare|pickup|drop|type|mins|bonus|status|pickupAddr|dropAddr". */
+    static void addRide(SharedPreferences sp, String pkg, AcceptService.Card c) {
+        String rec = System.currentTimeMillis() + "|" + appName(pkg) + "|" + c.fare + "|"
+            + (c.pickup == null ? "" : c.pickup) + "|" + (c.drop == null ? "" : c.drop) + "|" + c.type + "|"
+            + (c.mins >= 0 ? String.valueOf(c.mins) : "") + "|" + (c.bonus > 0 ? String.valueOf(c.bonus) : "") + "|ongoing|"
+            + clean(c.pickupAddr) + "|" + clean(c.dropAddr);
         String[] old = sp.getString("hist", "").split("\n");
         StringBuilder sb = new StringBuilder(rec);
         for (int i = 0; i < Math.min(old.length, 999); i++) if (!old[i].isEmpty()) sb.append('\n').append(old[i]);
         sp.edit().putString("hist", sb.toString()).apply();
     }
 
+    /** Changes one ride's status ("ongoing", "completed", "cancelled"); a null status deletes the ride. */
+    static void setRideStatus(SharedPreferences sp, long t, String status) {
+        StringBuilder sb = new StringBuilder();
+        for (String ln : sp.getString("hist", "").split("\n")) {
+            if (ln.isEmpty()) continue;
+            if (ln.startsWith(t + "|")) {
+                if (status == null) continue;
+                String[] f = ln.split("\\|", -1), g = new String[Math.max(f.length, 11)];
+                for (int i = 0; i < g.length; i++) g[i] = i < f.length ? f[i] : "";
+                g[8] = status;
+                ln = android.text.TextUtils.join("|", g);
+            }
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(ln);
+        }
+        sp.edit().putString("hist", sb.toString()).apply();
+    }
+
+    /** Rides that count towards earnings and limits (cancelled rides are left out). */
     static List<Ride> parseRides(SharedPreferences sp) {
+        List<Ride> out = new ArrayList<>();
+        for (Ride x : parseAllRides(sp)) if (!x.cancelled()) out.add(x);
+        return out;
+    }
+
+    /** Every saved ride, newest first, including cancelled ones. */
+    static List<Ride> parseAllRides(SharedPreferences sp) {
         List<Ride> out = new ArrayList<>();
         for (String row : sp.getString("hist", "").split("\n")) {
             String[] r = row.split("\\|", -1);
@@ -186,6 +218,11 @@ public class MainActivity extends Activity {
                 x.type = r.length > 5 && !r[5].isEmpty() ? r[5] : "Bike";
                 x.pickup = r[3].isEmpty() ? null : Double.valueOf(r[3]);
                 x.drop = r[4].isEmpty() ? null : Double.valueOf(r[4]);
+                if (r.length > 6 && !r[6].isEmpty()) x.mins = Integer.parseInt(r[6]);
+                if (r.length > 7 && !r[7].isEmpty()) x.bonus = Double.parseDouble(r[7]);
+                if (r.length > 8) x.status = r[8];
+                if (r.length > 9) x.pickupAddr = r[9];
+                if (r.length > 10) x.dropAddr = r[10];
                 out.add(x);
             } catch (Exception e) { /* skip bad record */ }
         }
@@ -536,7 +573,7 @@ public class MainActivity extends Activity {
     // ride list, weekly summary, export
     // =====================================================================
     void rideList(LinearLayout box, int max) {
-        List<Ride> rs = parseRides(sp);
+        List<Ride> rs = parseAllRides(sp);
         if (rs.isEmpty()) {
             LinearLayout e = col();
             e.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -559,11 +596,14 @@ public class MainActivity extends Activity {
             c.setPadding(dp(12), 0, dp(8), 0);
             String money = "₹" + Math.round(x.fare);
             label(c, Double.isNaN(pk) ? money : money + "  ·  ₹" + String.format(Locale.US, "%.2f", pk) + "/km", 16, TEXT, "sans-serif-medium", 0);
-            label(c, x.app + "  ·  " + L(x.type) + "  ·  " + f.format(new Date(x.t)), 13, SUBTLE, "sans-serif", 2);
+            label(c, x.app + "  ·  " + L(x.type) + "  ·  " + f.format(new Date(x.t)) + (x.ongoing() || x.cancelled() ? "  ·  " + L(x.state()) : ""), 13, x.ongoing() ? ACCENT : x.cancelled() ? WARN : SUBTLE, "sans-serif", 2);
             if (!Double.isNaN(pk)) label(c, fmtDist(sp, x.km()) + "  ·  " + L("fuel") + " ₹" + Math.round(fuel)
                 + "  ·  " + L("you keep") + " ₹" + Math.round(keep), 13, SUBTLE, "sans-serif", 0);
             r.addView(c, weight());
             if (!Double.isNaN(pk)) r.addView(chip(verdict(pk, targetFor(sp, x.type))));
+            final long rideT = x.t;
+            r.setOnClickListener(v -> openRide(rideT));
+            r.setContentDescription(L("Ride details") + ", ₹" + Math.round(x.fare) + ", " + x.app);
             LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
             rl.topMargin = dp(i > 0 ? 12 : 0);
             box.addView(r, rl);
@@ -1249,6 +1289,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
         hlp.topMargin = dp(18);
         root.addView(hero, hlp);
+        ongoingCard(root);
 
         LinearLayout controls = col(), info = col();
 
@@ -1311,8 +1352,149 @@ public class MainActivity extends Activity {
         else { root.addView(controls); root.addView(info); }
     }
 
+    // ---------- ride details ----------
+    long detailT = 0; // the ride whose details are open on the History tab; 0 = none
+
+    void openRide(long t) { detailT = t; show(1); }
+
+    void kv(LinearLayout box, String k, String v, boolean bold, int top) {
+        LinearLayout r = row();
+        r.addView(tv(k, bold ? 15 : 14, bold ? TEXT : SUBTLE, bold ? "sans-serif-medium" : "sans-serif"), weight());
+        r.addView(tv(v, bold ? 16 : 14, TEXT, "sans-serif-medium"));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(top);
+        box.addView(r, lp);
+    }
+
+    void place(LinearLayout box, String head, String addr, String sub, int top) {
+        TextView h = tv(head, 11, SUBTLE, "sans-serif-medium");
+        h.setText(h.getText().toString().toUpperCase());
+        h.setLetterSpacing(0.08f);
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(-1, -2);
+        hl.topMargin = dp(top);
+        box.addView(h, hl);
+        label(box, addr.isEmpty() ? L("Not recorded") : addr, 15, addr.isEmpty() ? SUBTLE : TEXT, "sans-serif-medium", 2);
+        if (!sub.isEmpty()) label(box, sub, 13, SUBTLE, "sans-serif", 2);
+    }
+
+    void rideDetail() {
+        Ride found = null;
+        for (Ride r : parseAllRides(sp)) if (r.t == detailT) { found = r; break; }
+        if (found == null) { detailT = 0; history(); return; }
+        final Ride x = found;
+        LinearLayout root = newPage();
+
+        LinearLayout head = row();
+        FrameLayout backBtn = badge(R.drawable.ic_chevron_right, SURFACE, TEXT, 40, LINE);
+        backBtn.setRotation(180);
+        backBtn.setContentDescription(L("Back"));
+        backBtn.setOnClickListener(v -> { detailT = 0; history(); });
+        head.addView(backBtn);
+        TextView title = tv("Ride details", 20, TEXT, "sans-serif-medium");
+        title.setPadding(dp(12), 0, 0, 0);
+        head.addView(title, weight());
+        root.addView(head);
+
+        double pk = x.perKm(), fuel = costPerKm(sp, x.type) * x.km(), keep = x.fare - fuel;
+        SimpleDateFormat f = new SimpleDateFormat("EEE, d MMM yyyy, h:mm a", Locale.getDefault());
+
+        // summary: fare, who, state, rating
+        LinearLayout top = card(root, 16);
+        LinearLayout t1 = row();
+        t1.addView(badge(vehicleIcon(x.type), ACCENT_SOFT, ACCENT, 52, 0));
+        LinearLayout t2 = col();
+        t2.setPadding(dp(14), 0, dp(8), 0);
+        label(t2, "\u20b9" + Math.round(x.fare), 30, TEXT, "sans-serif-medium", 0);
+        label(t2, x.app + "  \u00b7  " + L(x.type), 13, SUBTLE, "sans-serif", 0);
+        t1.addView(t2, weight());
+        int fg = x.cancelled() ? WARN : x.ongoing() ? ACCENT : OK, bg = x.cancelled() ? WARN_SOFT : x.ongoing() ? ACCENT_SOFT : OK_SOFT;
+        TextView pill = tv(x.state(), 12, fg, "sans-serif-medium");
+        pill.setPadding(dp(12), dp(5), dp(12), dp(5));
+        pill.setBackground(shape(bg, 14, 0));
+        t1.addView(pill);
+        top.addView(t1);
+        if (!Double.isNaN(pk)) {
+            LinearLayout vr = row();
+            vr.addView(chip(verdict(pk, targetFor(sp, x.type))));
+            TextView rate = tv("\u20b9" + String.format(Locale.US, "%.2f", pk) + "/km", 14, TEXT, "sans-serif-medium");
+            rate.setPadding(dp(10), 0, 0, 0);
+            vr.addView(rate);
+            LinearLayout.LayoutParams vl = new LinearLayout.LayoutParams(-1, -2);
+            vl.topMargin = dp(14);
+            top.addView(vr, vl);
+        }
+
+        section(root, "Route", null, null);
+        LinearLayout rc = card(root, 0);
+        place(rc, "Pickup", x.pickupAddr, x.pickup == null ? "" : fmtDist(sp, x.pickup) + " " + L("away"), 0);
+        divider(rc, 14);
+        place(rc, "Drop", x.dropAddr, (x.drop == null ? "" : fmtDist(sp, x.drop)) + (x.mins >= 0 ? (x.drop == null ? "" : "  \u00b7  ") + x.mins + " " + L("min") : ""), 14);
+
+        section(root, "Fare breakdown", null, null);
+        LinearLayout ec = card(root, 0);
+        if (x.bonus > 0) {
+            kv(ec, L("Base fare"), "\u20b9" + Math.round(x.fare - x.bonus), false, 0);
+            kv(ec, L("Extra from customer"), "+\u20b9" + Math.round(x.bonus), false, 10);
+            kv(ec, L("Total fare"), "\u20b9" + Math.round(x.fare), false, 10);
+        } else {
+            kv(ec, L("Total fare"), "\u20b9" + Math.round(x.fare), false, 0);
+        }
+        kv(ec, L("Total distance"), x.km() > 0 ? fmtDist(sp, x.km()) : "\u2013", false, 10);
+        kv(ec, L("Fuel & running cost"), "\u2212\u20b9" + Math.round(fuel), false, 10);
+        divider(ec, 12);
+        kv(ec, L("You keep"), signed(keep), true, 12);
+        label(ec, L("Accepted") + ": " + f.format(new Date(x.t)), 12, SUBTLE, "sans-serif", 12);
+
+        // actions
+        if (!x.dropAddr.isEmpty()) {
+            button(root, "Navigate to drop", true, 16).setOnClickListener(v -> {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:0,0?q=" + android.net.Uri.encode(x.dropAddr)))); }
+                catch (RuntimeException ex) { Toast.makeText(this, L("No maps app found"), Toast.LENGTH_SHORT).show(); }
+            });
+        }
+        if (x.ongoing()) {
+            button(root, "Mark completed", x.dropAddr.isEmpty(), 12).setOnClickListener(v -> { setRideStatus(sp, x.t, "completed"); rideDetail(); });
+        }
+        if (!x.cancelled()) {
+            button(root, "Cancel ride", false, 12).setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setMessage(L("Cancel this ride? It will no longer count towards your earnings."))
+                .setNegativeButton(L("Cancel"), null)
+                .setPositiveButton(L("Cancel ride"), (d, w) -> { setRideStatus(sp, x.t, "cancelled"); rideDetail(); }).show());
+        }
+        button(root, "Delete ride", false, 12).setOnClickListener(v -> new AlertDialog.Builder(this)
+            .setMessage(L("Delete this ride from your history?"))
+            .setNegativeButton(L("Cancel"), null)
+            .setPositiveButton(L("Delete"), (d, w) -> { setRideStatus(sp, x.t, null); detailT = 0; history(); }).show());
+    }
+
+    /** Home: the ride you accepted and have not closed yet. */
+    void ongoingCard(LinearLayout root) {
+        Ride on = null;
+        for (Ride r : parseAllRides(sp)) if (r.ongoing()) { on = r; break; }
+        if (on == null) return;
+        final Ride x = on;
+        LinearLayout c = card(root, 16);
+        c.setBackground(shape(ACCENT_SOFT, 16, ACCENT));
+        LinearLayout r = row();
+        r.addView(badge(vehicleIcon(x.type), SURFACE, ACCENT, 44, 0));
+        LinearLayout t = col();
+        t.setPadding(dp(12), 0, dp(8), 0);
+        label(t, "Ongoing ride", 15, TEXT, "sans-serif-medium", 0);
+        label(t, "\u20b9" + Math.round(x.fare) + (x.dropAddr.isEmpty() ? "" : "  \u00b7  " + (x.dropAddr.length() > 38 ? x.dropAddr.substring(0, 38) + "\u2026" : x.dropAddr)), 13, SUBTLE, "sans-serif", 2);
+        r.addView(t, weight());
+        ImageView chev = new ImageView(this);
+        chev.setImageResource(R.drawable.ic_chevron_right);
+        chev.setColorFilter(ACCENT);
+        chev.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        r.addView(chev, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        c.addView(r);
+        c.setOnClickListener(v -> openRide(x.t));
+        c.setContentDescription(L("Ongoing ride") + ", \u20b9" + Math.round(x.fare));
+    }
+
     // ---------- history ----------
     void history() {
+        if (detailT > 0) { rideDetail(); return; }
         LinearLayout root = newPage();
         label(root, "Ride history", 24, TEXT, "sans-serif-medium", 0);
         List<Ride> rs = parseRides(sp);
@@ -1348,12 +1530,14 @@ public class MainActivity extends Activity {
     }
 
     // ---------- settings: a short menu, each group on its own one-screen page ----------
-    static final String[] SECTIONS = {"Ride filters", "Go To & Stay In", "Accept speed", "Earnings targets", "Vehicle & fuel", "Mileage",
-        "Goals & alerts", "Display & language", "Driver apps", "Chip style", "Accessibility", "Help & guide", "Time profiles", "Shift & safety", "Backup & profiles"};
+    static final String[] SECTIONS = {"Ride filters", "Go To & Stay In", "Accept speed", "Earnings targets", "Vehicle & fuel", "Costs & mileage",
+        "Goals & alerts", "Display & language", "Driver apps", "Chip style", "Accessibility", "Help & guide", "Time profiles", "Shift & safety", "Backup & profiles",
+        "Fare & trip limits", "Profit & daily limits", "More options", "Advanced"};
     static final int[] SECTION_ICONS = {R.drawable.ic_tune, R.drawable.ic_place, R.drawable.ic_bolt, R.drawable.ic_trending_up, R.drawable.ic_car,
         R.drawable.ic_wallet, R.drawable.ic_notifications, R.drawable.ic_settings, R.drawable.ic_check_circle,
         R.drawable.ic_palette, R.drawable.ic_accessibility, R.drawable.ic_help,
-        R.drawable.ic_history, R.drawable.ic_check_circle, R.drawable.ic_settings};
+        R.drawable.ic_history, R.drawable.ic_check_circle, R.drawable.ic_settings,
+        R.drawable.ic_tune, R.drawable.ic_trending_up, R.drawable.ic_settings, R.drawable.ic_bolt};
     static {
         // v2 filters, profiles, breaks
         I18n.a("Best pickup areas", "सबसे अच्छे पिकअप क्षेत्र", "ఉత్తమ పికప్ ప్రాంతాలు");
@@ -1438,7 +1622,15 @@ public class MainActivity extends Activity {
         I18n.a("Off", "बंद", "ఆఫ్");
     }
 
-    static final int[] ORDER = {0, 1, 2, 3, 12, 9, 4, 5, 6, 13, 10, 7, 14, 8, 11}; // menu order; the numbers are the page ids
+    static final int[] ORDER = {0, 1, 9, 4, 6, 10, 7, 8, 11, 18};          // main menu; the numbers are the page ids
+    static final int[] ADV_ORDER = {2, 15, 16, 3, 5, 12, 13, 14, 17};      // the Advanced list
+    /** Where Back goes from a page: Advanced pages return to the Advanced list, everything else to the main menu. */
+    static int parentOf(int page) { for (int p : ADV_ORDER) if (p == page) return 18; return -1; }
+    String countSet(String... keys) {
+        int n = 0;
+        for (String k : keys) if (pref(sp, k, 0) != 0) n++;
+        return n == 0 ? L("Off") : n + " " + L("active");
+    }
 
     Bitmap logoBitmap() {
         try (java.io.InputStream in = getAssets().open("logo.png")) { return android.graphics.BitmapFactory.decodeStream(in); }
@@ -1477,7 +1669,7 @@ public class MainActivity extends Activity {
     int settingsPage = -1; // -1 = menu
     int testVerdict = 2;  // the next alert the Test button plays: 2 Worth it, 1 Average, 0 Low
 
-    void settings() { if (settingsPage < 0) settingsMenu(); else settingsSection(settingsPage); }
+    void settings() { if (settingsPage < 0) settingsMenu(false); else if (settingsPage == 18) settingsMenu(true); else settingsSection(settingsPage); }
 
     String sectionSummary(int i) {
         switch (i) {
@@ -1506,6 +1698,10 @@ public class MainActivity extends Activity {
             case 12: { int n = 0; for (String sl : SLOTS) for (String k : new String[]{"fare", "dist", "perkm"}) if (!sp.getString("tp_" + sl + "_" + k, "").isEmpty()) { n++; break; } return n == 0 ? L("Off") : n + " " + L("active"); }
             case 13: return !sp.getString("shift_from", "").isEmpty() ? sp.getString("shift_from", "") + ":00 - " + sp.getString("shift_to", "") + ":00" : L("No shift set");
             case 14: return L("Save, restore, share");
+            case 15: return countSet("rejlo", "rejhi", "maxfare", "mintrip", "maxtrip", "maxmins");
+            case 16: return countSet("minprofit", "minnetkm", "minhr", "dayrides", "daykm");
+            case 17: return L("Notifications, layout, strict rules");
+            case 18: return L("Speed, limits, targets, backup");
             default: {
                 List<String> on = new ArrayList<>();
                 for (String[] a : APPS) if (sp.getString("pkgs", DEFAULT_PKGS).contains(a[1].split(",")[0])) on.add(a[0]);
@@ -1719,14 +1915,29 @@ public class MainActivity extends Activity {
         Toast.makeText(this, L("Base saved"), Toast.LENGTH_SHORT).show();
     }
 
-    void settingsMenu() {
+    void settingsMenu(boolean adv) {
         LinearLayout root = newPage();
-        label(root, "Settings", 24, TEXT, "sans-serif-medium", 0);
-        label(root, "Choose which rides are accepted.", 14, SUBTLE, "sans-serif", 4);
+        final int[] order = adv ? ADV_ORDER : ORDER;
+        if (adv) {
+            LinearLayout head = row();
+            FrameLayout backBtn = badge(R.drawable.ic_chevron_right, SURFACE, TEXT, 40, LINE);
+            backBtn.setRotation(180);
+            backBtn.setContentDescription(L("Back"));
+            backBtn.setOnClickListener(v -> { settingsPage = -1; settings(); });
+            head.addView(backBtn);
+            TextView ttl = tv("Advanced", 20, TEXT, "sans-serif-medium");
+            ttl.setPadding(dp(12), 0, 0, 0);
+            head.addView(ttl, weight());
+            root.addView(head);
+            label(root, "Optional settings. The defaults work well for most drivers.", 14, SUBTLE, "sans-serif", 12);
+        } else {
+            label(root, "Settings", 24, TEXT, "sans-serif-medium", 0);
+            label(root, "Choose which rides are accepted.", 14, SUBTLE, "sans-serif", 4);
+        }
         LinearLayout c = card(root, 16);
         c.setPadding(dp(16), dp(4), dp(16), dp(4));
-        for (int o = 0; o < ORDER.length; o++) {
-            final int i = ORDER[o], idx = i;
+        for (int o = 0; o < order.length; o++) {
+            final int i = order[o], idx = i;
             if (o > 0) divider(c, 0);
             LinearLayout r = row();
             r.setPadding(0, dp(10), 0, dp(10));
@@ -1751,7 +1962,7 @@ public class MainActivity extends Activity {
         FrameLayout back = badge(R.drawable.ic_chevron_right, SURFACE, TEXT, 40, LINE);
         back.setRotation(180);
         back.setContentDescription(L("Back"));
-        back.setOnClickListener(v -> { settingsPage = -1; settings(); });
+        back.setOnClickListener(v -> { settingsPage = parentOf(i); settings(); });
         head.addView(back);
         TextView title = tv(SECTIONS[i], 20, TEXT, "sans-serif-medium");
         title.setPadding(dp(12), 0, 0, 0);
@@ -1764,10 +1975,10 @@ public class MainActivity extends Activity {
 
         switch (i) {
             case 0: {
-                final EditText[] f = new EditText[15]; // fare, pickup limit, drop limit, earnings per km, reject fare from, reject fare to
+                final EditText[] f = new EditText[4]; // fare, pickup limit, drop limit, earnings per km
                 label(c, "Distance unit", 14, TEXT, "sans-serif-medium", 0);
                 segmented(c, new String[]{"Kilometers", "Meters"}, meters(sp) ? 1 : 0, 8, k -> {
-                    saveFilters(f); // keep what was typed (in the unit shown until now), then redraw with values converted
+                    saveBasic(f); // keep what was typed (in the unit shown until now), then redraw with values converted
                     sp.edit().putString("dist_unit", k == 1 ? "m" : "km").apply();
                     settingsSection(0);
                 });
@@ -1775,46 +1986,71 @@ public class MainActivity extends Activity {
                 f[1] = field(c, F("Maximum pickup distance (%s)", unitName(sp)), "Rides with a farther pickup are skipped. Use 0 for no limit.", n2(toUi(sp, pref(sp, "dist", 0))), num, 16);
                 f[2] = field(c, F("Maximum drop distance (%s)", unitName(sp)), "Rides that go farther than this are skipped. Use 0 for no limit.", n2(toUi(sp, pref(sp, "dropmax", 0))), num, 16);
                 f[3] = field(c, "Minimum earnings per km (₹)", "Skips rides that pay less per km. Use 0 for no limit.", sp.getString("perkm", "0"), num, 16);
-                f[4] = field(c, "Reject fares from (₹)", "Rides with a fare inside this range are skipped. Needs both values; use 0 for no range.", sp.getString("rejlo", "0"), num, 16);
-                f[5] = field(c, "Reject fares up to (₹)", "Upper end of the reject range, for example 60 to 80.", sp.getString("rejhi", "0"), num, 16);
-                f[6] = field(c, "Maximum fare (₹)", "Rides above this fare are skipped. Use 0 for no limit.", sp.getString("maxfare", "0"), num, 16);
-                f[7] = field(c, F("Minimum trip distance, pickup + drop (%s)", unitName(sp)), "Skips short rides. Use 0 for no limit.", n2(toUi(sp, pref(sp, "mintrip", 0))), num, 16);
-                f[8] = field(c, F("Maximum trip distance, pickup + drop (%s)", unitName(sp)), "Skips long rides. Use 0 for no limit.", n2(toUi(sp, pref(sp, "maxtrip", 0))), num, 16);
-                f[9] = field(c, "Maximum ride time (minutes)", "Skips rides the app says take longer. Use 0 for no limit.", sp.getString("maxmins", "0"), num, 16);
-                f[10] = field(c, "Minimum profit per ride (₹)", "Fare minus fuel. Uses your petrol price and mileage. Use 0 for no limit.", sp.getString("minprofit", "0"), num, 16);
-                f[11] = field(c, "Minimum profit per km (₹)", "Fare minus fuel, per km of pickup + drop. Use 0 for no limit.", sp.getString("minnetkm", "0"), num, 16);
-                f[12] = field(c, "Minimum profit per hour (₹)", "Fare minus fuel, over the ride time. Use 0 for no limit.", sp.getString("minhr", "0"), num, 16);
-                f[13] = field(c, "Daily ride limit", "Stops accepting after this many rides today. Use 0 for no limit.", sp.getString("dayrides", "0"), num, 16);
-                f[14] = field(c, F("Daily distance limit (%s)", unitName(sp)), "Stops accepting after this much pickup + drop today. Use 0 for no limit.", n2(toUi(sp, pref(sp, "daykm", 0))), num, 16);
-                CheckBox goalStop = check("Pause auto-accept when the daily goal is reached", sp.getBoolean("goal_stop", false));
-                c.addView(goalStop);
+                label(c, "More filters are under Settings, Advanced.", 13, SUBTLE, "sans-serif", 12);
+                save[0] = () -> saveBasic(f);
+                break;
+            }
+            case 15: { // Advanced: fare and trip limits
+                EditText rlo = field(c, "Reject fares from (₹)", "Rides with a fare inside this range are skipped. Needs both values; use 0 for no range.", sp.getString("rejlo", "0"), num, 0);
+                EditText rhi = field(c, "Reject fares up to (₹)", "Upper end of the reject range, for example 60 to 80.", sp.getString("rejhi", "0"), num, 16);
+                EditText mxf = field(c, "Maximum fare (₹)", "Rides above this fare are skipped. Use 0 for no limit.", sp.getString("maxfare", "0"), num, 16);
+                EditText mnt = field(c, F("Minimum trip distance, pickup + drop (%s)", unitName(sp)), "Skips short rides. Use 0 for no limit.", n2(toUi(sp, pref(sp, "mintrip", 0))), num, 16);
+                EditText mxt = field(c, F("Maximum trip distance, pickup + drop (%s)", unitName(sp)), "Skips long rides. Use 0 for no limit.", n2(toUi(sp, pref(sp, "maxtrip", 0))), num, 16);
+                EditText mxm = field(c, "Maximum ride time (minutes)", "Skips rides the app says take longer. Use 0 for no limit.", sp.getString("maxmins", "0"), num, 16);
+                save[0] = () -> sp.edit().putString("rejlo", rlo.getText().toString()).putString("rejhi", rhi.getText().toString())
+                    .putString("maxfare", mxf.getText().toString()).putString("mintrip", n4(fromUi(sp, parse(mnt))))
+                    .putString("maxtrip", n4(fromUi(sp, parse(mxt)))).putString("maxmins", mxm.getText().toString()).apply();
+                break;
+            }
+            case 16: { // Advanced: profit and daily limits
+                EditText pr = field(c, "Minimum profit per ride (₹)", "Fare minus fuel. Uses your petrol price and mileage. Use 0 for no limit.", sp.getString("minprofit", "0"), num, 0);
+                EditText pk = field(c, "Minimum profit per km (₹)", "Fare minus fuel, per km of pickup + drop. Use 0 for no limit.", sp.getString("minnetkm", "0"), num, 16);
+                EditText ph = field(c, "Minimum profit per hour (₹)", "Fare minus fuel, over the ride time. Use 0 for no limit.", sp.getString("minhr", "0"), num, 16);
+                EditText dr = field(c, "Daily ride limit", "Stops accepting after this many rides today. Use 0 for no limit.", sp.getString("dayrides", "0"), num, 16);
+                EditText dk = field(c, F("Daily distance limit (%s)", unitName(sp)), "Stops accepting after this much pickup + drop today. Use 0 for no limit.", n2(toUi(sp, pref(sp, "daykm", 0))), num, 16);
+                save[0] = () -> sp.edit().putString("minprofit", pr.getText().toString()).putString("minnetkm", pk.getText().toString())
+                    .putString("minhr", ph.getText().toString()).putString("dayrides", dr.getText().toString())
+                    .putString("daykm", n4(fromUi(sp, parse(dk)))).apply();
+                break;
+            }
+            case 17: { // Advanced: on/off switches
+                CheckBox goStrict = check("Only accept rides that match Go To", sp.getBoolean("goto_strict", false));
+                CheckBox stayStrict = check("Only accept rides inside Stay In", sp.getBoolean("stay_strict", false));
                 CheckBox orMode = check("Accept if the minimum fare OR the minimum earnings per km is met", sp.getBoolean("or_mode", false));
-                c.addView(orMode);
-                label(c, "Off means both must be met. All other filters always apply.", 13, SUBTLE, "sans-serif", 0);
-                save[0] = () -> { saveFilters(f); sp.edit().putBoolean("goal_stop", goalStop.isChecked()).putBoolean("or_mode", orMode.isChecked()).apply(); };
+                CheckBox goalStop = check("Pause auto-accept when the daily goal is reached", sp.getBoolean("goal_stop", false));
+                CheckBox onehand = check("One-hand layout (main controls at the bottom)", sp.getBoolean("onehand", false));
+                CheckBox notif = check("Pause and resume notification", sp.getBoolean("notif", true));
+                CheckBox summary = check("Daily summary at 9 PM", sp.getBoolean("summary", true));
+                for (CheckBox x : new CheckBox[]{goStrict, stayStrict, orMode}) c.addView(x, new LinearLayout.LayoutParams(-1, -2));
+                label(c, "With the OR switch off, both the fare and the per-km minimums must be met. All other filters always apply.", 13, SUBTLE, "sans-serif", 0);
+                for (CheckBox x : new CheckBox[]{goalStop, onehand, notif, summary}) c.addView(x, new LinearLayout.LayoutParams(-1, -2));
+                save[0] = () -> {
+                    redraw[0] = onehand.isChecked() != sp.getBoolean("onehand", false);
+                    sp.edit().putBoolean("goto_strict", goStrict.isChecked()).putBoolean("stay_strict", stayStrict.isChecked())
+                        .putBoolean("or_mode", orMode.isChecked()).putBoolean("goal_stop", goalStop.isChecked())
+                        .putBoolean("onehand", onehand.isChecked()).putBoolean("notif", notif.isChecked())
+                        .putBoolean("summary", summary.isChecked()).apply();
+                    if (notif.isChecked() || summary.isChecked()) askNotificationPermission();
+                    scheduleSummary(this);
+                };
                 break;
             }
             case 1: {
                 CheckBox goOn = check("Go To: prefer rides heading to my areas", sp.getBoolean("goto_on", false));
                 c.addView(goOn);
                 EditText goAreas = field(c, "Go To areas", "Comma-separated place names that appear in drop addresses, for example Kukatpally, KPHB.", sp.getString("goto_areas", ""), InputType.TYPE_CLASS_TEXT, 4);
-                CheckBox goStrict = check("Only accept rides that match Go To", sp.getBoolean("goto_strict", false));
-                c.addView(goStrict);
                 divider(c, 12);
                 CheckBox stayOn = check("Stay In: prefer rides inside my area", sp.getBoolean("stay_on", false));
                 LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
                 sl.topMargin = dp(12);
                 c.addView(stayOn, sl);
                 EditText stayAreas = field(c, "Stay In areas", "Place names. Both the pickup and the drop must be inside.", sp.getString("stay_areas", ""), InputType.TYPE_CLASS_TEXT, 4);
-                CheckBox stayStrict = check("Only accept rides inside Stay In", sp.getBoolean("stay_strict", false));
-                c.addView(stayStrict);
                 label(c, "Then prefer", 14, TEXT, "sans-serif-medium", 14);
                 final int[] sortSel = {Math.max(0, Math.min(3, PrefsGuard.getInt(sp, "sort", 0)))};
                 segmented(c, new String[]{"Nearest", "Best ₹/km", "Top fare", "Most kept"}, sortSel[0], 6, k -> sortSel[0] = k);
                 label(c, "Priority: Go To first, then Stay In, then your choice below.", 13, SUBTLE, "sans-serif", 8);
                 save[0] = () -> sp.edit().putBoolean("goto_on", goOn.isChecked()).putString("goto_areas", goAreas.getText().toString())
-                    .putBoolean("goto_strict", goStrict.isChecked()).putBoolean("stay_on", stayOn.isChecked())
-                    .putString("stay_areas", stayAreas.getText().toString()).putBoolean("stay_strict", stayStrict.isChecked())
+                    .putBoolean("stay_on", stayOn.isChecked()).putString("stay_areas", stayAreas.getText().toString())
                     .putInt("sort", sortSel[0]).apply();
                 break;
             }
@@ -1839,35 +2075,43 @@ public class MainActivity extends Activity {
             }
             case 4: {
                 label(c, "My vehicle", 14, TEXT, "sans-serif-medium", 0);
-                String[] veh = {sp.getString("vehicle", "Bike")};
-                segmented(c, VNAMES, Math.max(0, Arrays.asList(TYPES).indexOf(veh[0])), 8, k -> veh[0] = TYPES[k]);
+                final String veh = sp.getString("vehicle", "Bike");
+                final int vi = Math.max(0, Arrays.asList(TYPES).indexOf(veh));
+                segmented(c, VNAMES, vi, 8, k -> { save[0].run(); sp.edit().putString("vehicle", TYPES[k]).apply(); settingsSection(4); }); // each vehicle keeps its own mileage and target
                 label(c, "Used when the ride type isn't shown on the request.", 13, SUBTLE, "sans-serif", 4);
                 EditText petrol = field(c, "Fuel price (₹ per litre)", "Current fuel price in your city.", sp.getString("petrol", "105"), num, 16);
-                EditText fixed = field(c, "Monthly fixed costs (₹)", "EMI, insurance, phone plan. Spread evenly across the days in Money.", sp.getString("fixed", "0"), num, 16);
-                EditText maint = field(c, "Running cost per km (₹)", "Maintenance, tyres, oil, wear. Added to fuel in every profit figure. Use 0 to ignore.", sp.getString("maint", "0"), num, 16);
-                save[0] = () -> sp.edit().putString("vehicle", veh[0]).putString("petrol", petrol.getText().toString())
-                    .putString("fixed", fixed.getText().toString()).putString("maint", maint.getText().toString()).apply();
+                EditText mile = field(c, "Mileage of my vehicle (km per litre)", "Used to work out fuel cost per km.", sp.getString("mile_" + veh, n(DEF_MILEAGE[vi])), num, 16);
+                EditText tgt = field(c, "Target earnings per km (₹)", "Rides at or above this are marked Worth it.", sp.getString("target_" + veh, sp.getString("target", "8")), num, 16);
+                save[0] = () -> sp.edit().putString("petrol", petrol.getText().toString()).putString("mile_" + veh, mile.getText().toString())
+                    .putString("target_" + veh, tgt.getText().toString()).apply();
                 break;
             }
-            case 5: {
+            case 5: { // Advanced: the other vehicles, and the running costs
                 EditText mBike = field(c, "Bike / scooty mileage (km per litre)", "Used to work out fuel cost per km.", sp.getString("mile_Bike", "45"), num, 0);
                 EditText mAuto = field(c, "Auto mileage (km per litre)", "Used to work out fuel cost per km.", sp.getString("mile_Auto", "25"), num, 16);
                 EditText mCar = field(c, "Car mileage (km per litre)", "Used to work out fuel cost per km.", sp.getString("mile_Car", "15"), num, 16);
+                EditText fixed = field(c, "Monthly fixed costs (₹)", "EMI, insurance, phone plan. Spread evenly across the days in Money.", sp.getString("fixed", "0"), num, 16);
+                EditText maint = field(c, "Running cost per km (₹)", "Maintenance, tyres, oil, wear. Added to fuel in every profit figure. Use 0 to ignore.", sp.getString("maint", "0"), num, 16);
                 save[0] = () -> sp.edit().putString("mile_Bike", mBike.getText().toString()).putString("mile_Auto", mAuto.getText().toString())
-                    .putString("mile_Car", mCar.getText().toString()).apply();
+                    .putString("mile_Car", mCar.getText().toString()).putString("fixed", fixed.getText().toString())
+                    .putString("maint", maint.getText().toString()).apply();
                 break;
             }
             case 6: {
                 EditText goal = field(c, "Daily earnings goal (₹)", "Shows progress on the home screen. Use 0 to hide.", sp.getString("goal", "0"), num, 0);
                 CheckBox alert = check("Vibrate and beep for Worth it rides", sp.getBoolean("alert", true));
                 CheckBox reject = check("Decline rides rated Low", sp.getBoolean("reject", false));
+                CheckBox flash = check("Flash the screen for each ride", sp.getBoolean("flash", false));
+                CheckBox vib = check("Vibrate differently for Average and Low", sp.getBoolean("vib_verdict", false));
                 LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
                 cl.topMargin = dp(12);
                 c.addView(alert, cl);
+                c.addView(vib, new LinearLayout.LayoutParams(-1, -2));
+                c.addView(flash, new LinearLayout.LayoutParams(-1, -2));
                 c.addView(reject, new LinearLayout.LayoutParams(-1, -2));
                 label(c, "Taps Reject on Low rides. Off by default; a wrong match would lose you a ride.", 13, SUBTLE, "sans-serif", 0);
                 save[0] = () -> sp.edit().putString("goal", goal.getText().toString()).putBoolean("alert", alert.isChecked())
-                    .putBoolean("reject", reject.isChecked()).apply();
+                    .putBoolean("reject", reject.isChecked()).putBoolean("flash", flash.isChecked()).putBoolean("vib_verdict", vib.isChecked()).apply();
                 break;
             }
             case 7: {
@@ -1884,22 +2128,15 @@ public class MainActivity extends Activity {
                 CheckBox darkBox = check("Dark mode", sp.getBoolean("dark", true));
                 CheckBox bubble = check("Show the floating Vamsify bubble over driver apps", sp.getBoolean("bubble", true));
                 CheckBox trip = check("Show trip details after accepting", sp.getBoolean("trip", true));
-                CheckBox onehand = check("One-hand layout (main controls at the bottom)", sp.getBoolean("onehand", false));
-                CheckBox notif = check("Pause and resume notification", sp.getBoolean("notif", true));
-                CheckBox summary = check("Daily summary at 9 PM", sp.getBoolean("summary", true));
                 LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
                 cl.topMargin = dp(12);
                 c.addView(darkBox, cl);
                 c.addView(bubble, new LinearLayout.LayoutParams(-1, -2));
-                for (CheckBox cb : new CheckBox[]{trip, onehand, notif, summary}) c.addView(cb, new LinearLayout.LayoutParams(-1, -2));
+                c.addView(trip, new LinearLayout.LayoutParams(-1, -2));
                 save[0] = () -> {
-                    redraw[0] = darkBox.isChecked() != sp.getBoolean("dark", true) || !lang[0].equals(sp.getString("lang", "en"))
-                        || onehand.isChecked() != sp.getBoolean("onehand", false);
-                    sp.edit().putString("lang", lang[0]).putBoolean("dark", darkBox.isChecked()).putBoolean("bubble", bubble.isChecked()).putBoolean("trip", trip.isChecked())
-                        .putBoolean("onehand", onehand.isChecked())
-                        .putBoolean("notif", notif.isChecked()).putBoolean("summary", summary.isChecked()).apply();
-                    if (notif.isChecked() || summary.isChecked()) askNotificationPermission();
-                    scheduleSummary(this);
+                    redraw[0] = darkBox.isChecked() != sp.getBoolean("dark", true) || !lang[0].equals(sp.getString("lang", "en"));
+                    sp.edit().putString("lang", lang[0]).putBoolean("dark", darkBox.isChecked())
+                        .putBoolean("bubble", bubble.isChecked()).putBoolean("trip", trip.isChecked()).apply();
                 };
                 break;
             }
@@ -1953,13 +2190,11 @@ public class MainActivity extends Activity {
                 CheckBox hc = check("High contrast text", sp.getBoolean("hc", false));
                 CheckBox cb = check("Colour-blind symbols on every rating", sp.getBoolean("cb_symbols", true));
                 CheckBox taps = check("Bigger buttons and tap areas", sp.getBoolean("big_taps", false));
-                CheckBox flash = check("Flash the screen for each ride", sp.getBoolean("flash", false));
-                CheckBox vib = check("Vibrate differently for Average and Low", sp.getBoolean("vib_verdict", false));
                 CheckBox voice = check("Voice-first mode", sp.getBoolean("voice", false));
                 LinearLayout.LayoutParams cl2 = new LinearLayout.LayoutParams(-1, -2);
                 cl2.topMargin = dp(10);
                 c.addView(hc, cl2);
-                for (CheckBox x : new CheckBox[]{cb, taps, flash, vib, voice}) c.addView(x, new LinearLayout.LayoutParams(-1, -2));
+                for (CheckBox x : new CheckBox[]{cb, taps, voice}) c.addView(x, new LinearLayout.LayoutParams(-1, -2));
                 label(c, "Voice-first mode speaks every ride, every accept and every on/off change, and closes the trip card on its own.", 13, SUBTLE, "sans-serif", 4);
                 label(c, "Spoken alerts", 14, TEXT, "sans-serif-medium", 14);
                 final int[] speak = {Math.max(0, Math.min(2, PrefsGuard.getInt(sp, "speak", 0)))};
@@ -1975,7 +2210,7 @@ public class MainActivity extends Activity {
                     redraw[0] = redraw[0] || ts[0] != Math.max(0, Math.min(3, sp.contains("text_scale") ? PrefsGuard.getInt(sp, "text_scale", 0) : (sp.getBoolean("large", false) ? 1 : 0)))
                         || hc.isChecked() != sp.getBoolean("hc", false) || taps.isChecked() != sp.getBoolean("big_taps", false);
                     sp.edit().putInt("text_scale", ts[0]).putBoolean("hc", hc.isChecked()).putBoolean("cb_symbols", cb.isChecked())
-                        .putBoolean("big_taps", taps.isChecked()).putBoolean("flash", flash.isChecked()).putBoolean("vib_verdict", vib.isChecked())
+                        .putBoolean("big_taps", taps.isChecked())
                         .putBoolean("voice", voice.isChecked()).putInt("speak", speak[0]).apply();
                 };
                 break;
@@ -2083,7 +2318,7 @@ public class MainActivity extends Activity {
             save[0].run();
             if (i != 11) Toast.makeText(this, L("Changes saved"), Toast.LENGTH_SHORT).show();
             if (redraw[0]) { recreate(); return; }
-            settingsPage = -1;
+            settingsPage = parentOf(i);
             settings();
         });
     }
@@ -2130,7 +2365,7 @@ public class MainActivity extends Activity {
             t.setGravity(Gravity.CENTER);
             t.setPadding(0, dp(2), 0, 0);
             item.addView(t, new LinearLayout.LayoutParams(-1, -2));
-            item.setOnClickListener(v -> { if (idx == 3) settingsPage = -1; show(idx); });
+            item.setOnClickListener(v -> { detailT = 0; if (idx == 3) settingsPage = -1; show(idx); });
             LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(0, -2, 1);
             nl.leftMargin = nl.rightMargin = dp(3);
             nav.addView(item, nl);
@@ -2150,7 +2385,8 @@ public class MainActivity extends Activity {
             super.onBackPressed();
             return;
         }
-        if (tab == 3 && settingsPage >= 0) { settingsPage = -1; settings(); return; }
+        if (tab == 3 && settingsPage >= 0) { settingsPage = parentOf(settingsPage); settings(); return; }
+        if (tab == 1 && detailT > 0) { detailT = 0; history(); return; }
         if (tab != 0) { show(0); return; }
         super.onBackPressed();
     }
