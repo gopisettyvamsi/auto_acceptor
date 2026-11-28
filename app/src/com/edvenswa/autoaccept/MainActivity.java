@@ -1332,6 +1332,8 @@ public class MainActivity extends Activity {
         tlp.topMargin = dp(16);
         controls.addView(tiles, tlp);
 
+        engagement(info); // below the controls, so the auto-accept switch stays on the first screen
+
         // ---- the rules in force, so nothing is hidden in a menu
         section(info, "Your rules", "Edit", () -> { settingsPage = -1; show(3); });
         LinearLayout rules = card(info, 0);
@@ -1464,6 +1466,136 @@ public class MainActivity extends Activity {
     }
 
     /** Home: the ride you accepted and have not closed yet. */
+    // ---------- engagement: streak, this week, best day and achievements ----------
+    Engage.Stats engageStats() {
+        List<Ride> rides = parseRides(sp);
+        long[] t = new long[rides.size()];
+        double[] f = new double[t.length], k = new double[t.length];
+        for (int i = 0; i < t.length; i++) { t[i] = rides.get(i).t; f[i] = rides.get(i).fare; k[i] = rides.get(i).km(); }
+        return Engage.stats(t, f, k, System.currentTimeMillis());
+    }
+
+    void engagement(LinearLayout root) {
+        final Engage.Stats s = engageStats();
+        final List<Engage.Badge> badges = Engage.badges(s);
+        if (!sp.contains("ach_seen")) { // the first time, achievements the driver already earned are not celebrated again
+            StringBuilder sb = new StringBuilder();
+            for (Engage.Badge b : badges) if (b.done()) sb.append(sb.length() > 0 ? "," : "").append(b.id);
+            sp.edit().putString("ach_seen", sb.toString()).apply();
+        }
+        final List<Engage.Badge> fresh = Engage.newlyDone(badges, sp.getString("ach_seen", ""));
+        if (!fresh.isEmpty()) {
+            final Engage.Badge nb = fresh.get(0);
+            LinearLayout cc = card(root, 16);
+            cc.setBackground(shape(OK_SOFT, 18, OK));
+            LinearLayout r = row();
+            r.addView(badge(R.drawable.ic_check_circle, SURFACE, OK, 46, 0));
+            LinearLayout t = col();
+            t.setPadding(dp(12), 0, dp(8), 0);
+            label(t, "Achievement unlocked", 12, OK, "sans-serif-medium", 0);
+            label(t, L(nb.title), 17, TEXT, "sans-serif-medium", 2);
+            label(t, L(nb.how), 12, SUBTLE, "sans-serif", 2);
+            r.addView(t, weight());
+            cc.addView(r);
+            Button nice = button(cc, "Nice!", false, 12);
+            nice.setOnClickListener(v -> {
+                String seen = sp.getString("ach_seen", "");
+                sp.edit().putString("ach_seen", seen.isEmpty() ? nb.id : seen + "," + nb.id).apply();
+                home();
+            });
+        }
+
+        section(root, "Your progress", "Achievements", () -> achievements(badges));
+        LinearLayout c = card(root, 0);
+        label(c, Engage.nudge(s, pref(sp, "goal", 0)), 14, TEXT, "sans-serif-medium", 0);
+        LinearLayout stats = row();
+        // streak
+        LinearLayout a = col();
+        label(a, s.streak + " " + L(s.streak == 1 ? "day" : "days"), 20, s.streak > 0 ? ACCENT : SUBTLE, "sans-serif-medium", 0);
+        label(a, s.bestStreak > s.streak ? F("Streak (best %s)", String.valueOf(s.bestStreak)) : L("Streak"), 12, SUBTLE, "sans-serif", 0);
+        stats.addView(a, weight());
+        // this week against last
+        LinearLayout b = col();
+        label(b, "₹" + Math.round(s.thisWeek), 20, TEXT, "sans-serif-medium", 0);
+        int ch = Engage.weekChange(s);
+        TextView wk = label(b, ch == Integer.MIN_VALUE ? L("This week") : (ch >= 0 ? "▲ " : "▼ ") + Math.abs(ch) + "% " + L("vs last week"), 12,
+            ch == Integer.MIN_VALUE ? SUBTLE : ch >= 0 ? OK : WARN, "sans-serif-medium", 0);
+        stats.addView(b, weight());
+        // best day
+        LinearLayout d = col();
+        label(d, s.bestDay > 0 ? "₹" + Math.round(s.bestDay) : "–", 20, TEXT, "sans-serif-medium", 0);
+        label(d, s.bestDay > 0 ? L("Best day") + " · " + new SimpleDateFormat("d MMM", Locale.getDefault()).format(new Date(s.bestDayStart)) : L("Best day"), 12, SUBTLE, "sans-serif", 0);
+        stats.addView(d, weight());
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
+        sl.topMargin = dp(14);
+        c.addView(stats, sl);
+
+        Engage.Badge next = Engage.next(badges);
+        if (next != null) {
+            divider(c, 14);
+            LinearLayout nr = row();
+            nr.addView(tv(L("Next") + ": " + L(next.title), 13, TEXT, "sans-serif-medium"), weight());
+            nr.addView(tv(n(Math.floor(next.have)) + " / " + n(next.need), 12, SUBTLE, "sans-serif-medium"));
+            LinearLayout.LayoutParams nrl = new LinearLayout.LayoutParams(-1, -2);
+            nrl.topMargin = dp(12);
+            c.addView(nr, nrl);
+            LinearLayout track = new LinearLayout(this);
+            track.setWeightSum(1f);
+            track.setBackground(shape(LINE, 4, 0));
+            View bar = new View(this);
+            bar.setBackground(shape(ACCENT, 4, 0));
+            track.addView(bar, new LinearLayout.LayoutParams(0, -1, (float) Math.max(0.03, next.progress())));
+            LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, dp(6));
+            tl.topMargin = dp(8);
+            c.addView(track, tl);
+            label(c, L(next.how), 12, SUBTLE, "sans-serif", 6);
+        }
+        c.setContentDescription(L("Your progress") + ": " + s.streak + " " + L("days") + ", ₹" + Math.round(s.thisWeek) + " " + L("This week"));
+    }
+
+    void achievements(List<Engage.Badge> badges) {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = col();
+        box.setPadding(dp(20), dp(18), dp(20), dp(8));
+        sv.addView(box);
+        int done = 0;
+        for (Engage.Badge b : badges) if (b.done()) done++;
+        label(box, "Achievements", 20, TEXT, "sans-serif-medium", 0);
+        label(box, done + " / " + badges.size(), 13, SUBTLE, "sans-serif", 2);
+        for (Engage.Badge b : badges) {
+            LinearLayout r = row();
+            r.addView(badge(b.done() ? R.drawable.ic_check_circle : R.drawable.ic_trending_up, b.done() ? OK_SOFT : ACCENT_SOFT, b.done() ? OK : SUBTLE, 40, 0));
+            LinearLayout t = col();
+            t.setPadding(dp(12), 0, dp(8), 0);
+            label(t, L(b.title), 15, TEXT, "sans-serif-medium", 0);
+            label(t, L(b.how), 12, SUBTLE, "sans-serif", 1);
+            r.addView(t, weight());
+            r.addView(tv(b.done() ? L("Done") : n(Math.floor(b.have)) + "/" + n(b.need), 12, b.done() ? OK : SUBTLE, "sans-serif-medium"));
+            LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
+            rl.topMargin = dp(14);
+            box.addView(r, rl);
+        }
+        AlertDialog dlg = new AlertDialog.Builder(this).setView(sv).setPositiveButton(L("Close"), null).create();
+        dlg.show();
+        dlg.getWindow().setBackgroundDrawable(shape(SURFACE, 22, LINE));
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ACCENT);
+    }
+
+    static {
+        I18n.a("Your progress", "आपकी प्रगति", "మీ పురోగతి");
+        I18n.a("Achievements", "उपलब्धियाँ", "విజయాలు");
+        I18n.a("Achievement unlocked", "उपलब्धि मिली", "విజయం సాధించారు");
+        I18n.a("Best day", "सबसे अच्छा दिन", "ఉత్తమ రోజు");
+        I18n.a("Streak", "लगातार दिन", "వరుస రోజులు");
+        I18n.a("This week", "इस सप्ताह", "ఈ వారం");
+        I18n.a("vs last week", "पिछले सप्ताह से", "గత వారంతో పోలిస్తే");
+        I18n.a("Nice!", "बढ़िया!", "బాగుంది!");
+        I18n.a("Done", "पूरा", "పూర్తయింది");
+        I18n.a("Close", "बंद करें", "మూసివేయండి");
+        I18n.a("day", "दिन", "రోజు");
+        I18n.a("days", "दिन", "రోజులు");
+    }
+
     void ongoingCard(LinearLayout root) {
         Ride on = null;
         for (Ride r : parseAllRides(sp)) if (r.ongoing()) { on = r; break; }

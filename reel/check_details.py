@@ -37,11 +37,13 @@ def texts():
 
 
 def find(label, contains=False, tries=8):
-    for _ in range(tries):
+    for i in range(tries):
         for text, desc, (l, t, r, b) in nodes():
             for s in (text.strip().lower(), desc.strip().lower()):
                 if s == label.lower() or (contains and label.lower() in s):
                     return (l + r) // 2, (t + b) // 2
+        if i >= 1:   # screens grew taller (progress card on Home): look further down
+            sh("input", "swipe", "540", "1900", "540", "900", "350")
         time.sleep(1.2)
     raise SystemExit("not found on screen: " + label)
 
