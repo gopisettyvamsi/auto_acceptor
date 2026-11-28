@@ -87,27 +87,22 @@ public class MainActivity extends Activity {
         return "Driver app";
     }
 
-    static double pref(SharedPreferences sp, String k, double def) {
-        try { return Double.parseDouble(sp.getString(k, String.valueOf(def))); } catch (Exception e) { return def; }
-    }
+    static double pref(SharedPreferences sp, String k, double def) { return Engine.pref(sp, k, def); }
 
     /** Whole numbers without decimals, otherwise one decimal. */
-    static String n(double v) { return v == Math.rint(v) ? String.valueOf((long) v) : String.format(Locale.US, "%.1f", v); }
+    static String n(double v) { return Engine.n(v); }
 
     // Distance unit for the filters and for display: kilometers (default) or meters. Everything is stored in km.
-    static boolean meters(SharedPreferences sp) { return "m".equals(sp.getString("dist_unit", "km")); }
+    static boolean meters(SharedPreferences sp) { return Engine.meters(sp); }
     static String unitName(SharedPreferences sp) { return meters(sp) ? "m" : "km"; }
     static double toUi(SharedPreferences sp, double km) { return meters(sp) ? km * 1000 : km; }
     static double fromUi(SharedPreferences sp, double v) { return meters(sp) ? v / 1000 : v; }
 
     /** At most dp decimals, no trailing zeros. */
-    static String num(double v, int dp) {
-        String s = String.format(Locale.US, "%." + dp + "f", v);
-        return s.contains(".") ? s.replaceAll("0+$", "").replaceAll("\\.$", "") : s;
-    }
+    static String num(double v, int dp) { return Engine.num(v, dp); }
     static String n2(double v) { return num(v, 2); }
     static String n4(double v) { return num(v, 4); }
-    static String fmtDist(SharedPreferences sp, double km) { return meters(sp) ? Math.round(km * 1000) + " m" : n2(km) + " km"; }
+    static String fmtDist(SharedPreferences sp, double km) { return Engine.fmtDist(sp, km); }
     static double parse(EditText e) { try { return Double.parseDouble(e.getText().toString()); } catch (Exception ex) { return 0; } }
 
     void saveBasic(EditText[] f) { // fare, pickup limit, drop limit, earnings per km
@@ -117,24 +112,17 @@ public class MainActivity extends Activity {
     }
 
     /** Earnings per km over the whole trip (pickup + drop); matches the Rapido chip. NaN if unknown. */
-    static double perKm(double fare, Double pickup, Double drop) {
-        double km = (pickup == null ? 0 : pickup) + (drop == null ? 0 : drop);
-        return km > 0 ? fare / km : Double.NaN;
-    }
+    static double perKm(double fare, Double pickup, Double drop) { return Engine.perKm(fare, pickup, drop); }
 
-    static final String[] TYPES = {"Bike", "Auto", "Car"};
+    static final String[] TYPES = Engine.TYPES;
     static final String[] VNAMES = {"Bike / Scooty", "Auto", "Car"};
-    static final double[] DEF_MILEAGE = {45, 25, 15}; // km per litre
+    static final double[] DEF_MILEAGE = Engine.DEF_MILEAGE; // km per litre
     static final Pattern BIKE = Pattern.compile("\\b(bike|scooty|scooter|moto)\\b");
     static final Pattern AUTO = Pattern.compile("\\bauto\\b");
     static final Pattern CAR = Pattern.compile("\\b(cab|car|sedan|suv|taxi|mini|prime)\\b");
 
     /** Fuel cost per km for a ride type = fuel price / mileage. */
-    static double costPerKm(SharedPreferences sp, String type) {
-        int i = Math.max(0, Arrays.asList(TYPES).indexOf(type));
-        double mileage = pref(sp, "mile_" + TYPES[i], DEF_MILEAGE[i]);
-        return (mileage > 0 ? pref(sp, "petrol", 105) / mileage : 0) + pref(sp, "maint", 0);
-    }
+    static double costPerKm(SharedPreferences sp, String type) { return Engine.costPerKm(sp, type); }
 
     /** Ride type from the offer screen text; falls back to the user's own vehicle. */
     static String rideType(SharedPreferences sp, String screen) {
@@ -146,14 +134,10 @@ public class MainActivity extends Activity {
     }
 
     /** Target earnings per km for a ride type. */
-    static double targetFor(SharedPreferences sp, String type) {
-        return pref(sp, "target_" + type, pref(sp, "target", 8));
-    }
+    static double targetFor(SharedPreferences sp, String type) { return Engine.targetFor(sp, type); }
 
     /** 2 = worth it, 1 = average, 0 = low, relative to the user's target. */
-    static int verdict(double perKm, double target) {
-        return perKm >= target ? 2 : perKm >= target * 0.75 ? 1 : 0;
-    }
+    static int verdict(double perKm, double target) { return Engine.verdict(perKm, target); }
 
     static class Ride {
         long t; String app, type; double fare; Double pickup, drop;
@@ -760,6 +744,7 @@ public class MainActivity extends Activity {
         moneyRow(b, net >= 0 ? "Net profit" : "Net loss", null, net, true, 12);
 
         insights(root);
+        smart(root);
 
         section(root, "Per ride and per km", null, null);
         LinearLayout mc = card(root, 0);
@@ -1069,6 +1054,17 @@ public class MainActivity extends Activity {
         boolean batt = ((PowerManager) getSystemService(POWER_SERVICE)).isIgnoringBatteryOptimizations(getPackageName());
         boolean app = driverAppInstalled();
         LinearLayout c = card(p, 16);
+        if (Health.needsAttention(sp.getString("h_recent", ""))) { // the driver app may have changed its screen: cards are arriving without distances
+            LinearLayout w = row();
+            w.addView(badge(R.drawable.ic_error, WARN_SOFT, WARN, 36, 0));
+            LinearLayout wt = col();
+            wt.setPadding(dp(12), 0, 0, 0);
+            label(wt, "Some ride details are not being read", 15, TEXT, "sans-serif-medium", 0);
+            label(wt, "Recent ride cards often had no distance. The driver app may have changed. Filters that need distance may skip rides.", 12, SUBTLE, "sans-serif", 0);
+            w.addView(wt, weight());
+            c.addView(w);
+            divider(c, 12);
+        }
         if (svc && batt && app) {
             LinearLayout r = row();
             r.addView(badge(R.drawable.ic_check_circle, OK_SOFT, OK, 40, 0));
@@ -1712,27 +1708,12 @@ public class MainActivity extends Activity {
 
     // ---------- time profiles: Weekend > Night (22-5) > Peak (7-10, 17-21) > normal; a blank field falls back to the base filter ----------
     static final String[] SLOTS = {"peak", "night", "weekend"}, SLOT_NAMES = {"Peak hours (7-10 AM, 5-9 PM)", "Night (10 PM - 5 AM)", "Weekend"};
-    static String slot() { // ponytail: fixed hours, make them editable if drivers ask
-        Calendar c = Calendar.getInstance();
-        int d = c.get(Calendar.DAY_OF_WEEK), h = c.get(Calendar.HOUR_OF_DAY);
-        if (d == Calendar.SATURDAY || d == Calendar.SUNDAY) return "weekend";
-        if (h >= 22 || h < 5) return "night";
-        if ((h >= 7 && h < 10) || (h >= 17 && h < 21)) return "peak";
-        return "";
-    }
+    static String slot() { return Engine.slot(Calendar.getInstance()); } // ponytail: fixed hours, make them editable if drivers ask
     /** A filter value for right now: the current time profile's override if set, else the base value. */
-    static double eff(SharedPreferences sp, String k, double def) {
-        String sl = slot();
-        if (!sl.isEmpty()) try { String v = sp.getString("tp_" + sl + "_" + k, ""); if (!v.isEmpty()) return Double.parseDouble(v); } catch (Exception e) { /* use base */ }
-        return pref(sp, k, def);
-    }
+    static double eff(SharedPreferences sp, String k, double def) { return Engine.eff(sp, k, def, Calendar.getInstance()); }
 
     /** 0-100: profit per km after fuel against twice the driver's own target (so the target itself scores 50). -1 if no distance. */
-    static int score(SharedPreferences sp, double fare, double trip, String type) {
-        if (trip <= 0) return -1;
-        double net = (fare - costPerKm(sp, type) * trip) / trip, t = targetFor(sp, type);
-        return (int) Math.max(0, Math.min(100, t > 0 ? 100 * net / (2 * t) : 0));
-    }
+    static int score(SharedPreferences sp, double fare, double trip, String type) { return Engine.score(sp, fare, trip, type); }
 
     // ---------- backup and profiles ----------
     static final String[] FKEYS = {"fare", "dist", "dropmax", "perkm", "rejlo", "rejhi", "maxfare", "mintrip", "maxtrip", "maxmins",
@@ -1740,7 +1721,7 @@ public class MainActivity extends Activity {
 
     String backupText() {
         org.json.JSONObject o = new org.json.JSONObject();
-        try { for (Map.Entry<String, ?> e : sp.getAll().entrySet()) if (!e.getKey().equals("dump")) o.put(e.getKey(), e.getValue()); }
+        try { for (Map.Entry<String, ?> e : sp.getAll().entrySet()) if (!Safety.secretKey(e.getKey())) o.put(e.getKey(), e.getValue()); }   // never the PIN
         catch (Exception ex) { /* skip */ }
         return o.toString();
     }
@@ -1750,14 +1731,20 @@ public class MainActivity extends Activity {
         try {
             org.json.JSONObject o = new org.json.JSONObject(txt.trim());
             SharedPreferences.Editor ed = sp.edit();
+            int kept = 0;
             for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) {
                 String k = it.next(); Object v = o.get(k);
-                if (v instanceof Boolean) ed.putBoolean(k, (Boolean) v);
-                else if (v instanceof Integer) ed.putInt(k, (Integer) v);
-                else if (v instanceof Long) ed.putLong(k, (Long) v);
-                else ed.putString(k, String.valueOf(v));
+                if (!Safety.restoreKey(k, v)) continue;   // no PIN, no odd names, no nested data
+                Object c = Safety.coerce(k, v);           // each setting keeps the type the app reads it as
+                if (c == null) continue;
+                kept++;
+                if (c instanceof Boolean) ed.putBoolean(k, (Boolean) c);
+                else if (c instanceof Integer) ed.putInt(k, (Integer) c);
+                else ed.putString(k, String.valueOf(c));
             }
+            if (kept == 0) return "That is not a valid backup.";
             ed.apply();
+            PrefsGuard.sanitize(sp);
             return null;
         } catch (Exception e) { return "That is not a valid backup."; }
     }
@@ -1775,14 +1762,6 @@ public class MainActivity extends Activity {
         for (String kv : v.split(";")) { int i = kv.indexOf('='); if (i > 0) ed.putString(kv.substring(0, i), kv.substring(i + 1)); }
         ed.apply();
         return true;
-    }
-
-    static String hash(String v) {
-        try {
-            StringBuilder sb = new StringBuilder();
-            for (byte b : java.security.MessageDigest.getInstance("SHA-256").digest(v.getBytes("UTF-8"))) sb.append(String.format("%02x", b));
-            return sb.toString();
-        } catch (Exception e) { return v; }
     }
 
     // ---------- breaks ----------
@@ -1842,6 +1821,210 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------- optional cloud backup: locked on the phone with a passphrase, sent only when a button is tapped ----------
+    /** A heading with a short line under it, used by the cards below so every block looks the same. */
+    void heading(LinearLayout p, String title, String hint, int top) {
+        label(p, title, 15, TEXT, "sans-serif-medium", top);
+        if (hint != null) label(p, hint, 12, SUBTLE, "sans-serif", 2);
+    }
+
+    /** A card whose children slide and fade in and out instead of jumping. */
+    LinearLayout smoothCard(LinearLayout root, int top) {
+        LinearLayout c = card(root, top);
+        android.animation.LayoutTransition lt = new android.animation.LayoutTransition();
+        lt.setDuration(220);
+        c.setLayoutTransition(lt);
+        return c;
+    }
+
+    void cloudBackup(LinearLayout c) {
+        divider(c, 18);
+        heading(c, "Cloud backup", "Optional. A locked copy online, so a new phone can restore it. Nobody can read it without your passphrase, not even the service.", 16);
+        final LinearLayout body = col();
+        body.setVisibility(View.GONE);
+        final Button toggle = button(c, sp.getString("sync_url", "").isEmpty() ? "Set up cloud backup" : "Cloud backup settings", false, 10);
+        c.addView(body, new LinearLayout.LayoutParams(-1, -2));
+        toggle.setOnClickListener(v -> { boolean open = body.getVisibility() == View.GONE; body.setVisibility(open ? View.VISIBLE : View.GONE); });
+        android.animation.LayoutTransition lt = new android.animation.LayoutTransition();
+        lt.setDuration(220);
+        c.setLayoutTransition(lt);
+
+        final EditText url = field(body, "Backup service address", "The https:// address from your setup.", sp.getString("sync_url", ""), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, 12);
+        final EditText code = field(body, "Backup code", sp.getString("sync_code", "").isEmpty() ? "Made on your first backup. On a new phone, type it here." : "Write this down. A new phone needs it and your passphrase.", sp.getString("sync_code", ""), InputType.TYPE_CLASS_TEXT, 8);
+        final EditText pass = field(body, "Passphrase", "At least 8 characters. Never stored or sent. If you forget it, the backup cannot be opened.", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, 8);
+        final TextView status = label(body, "", 13, TEXT, "sans-serif-medium", 10);
+        button(body, "Back up now", true, 10).setOnClickListener(v -> cloudRun(0, url, code, pass, status, false));
+        LinearLayout two = row();
+        Button restore = button(two, "Restore from cloud", false, 8), del = button(two, "Delete my cloud copy", false, 8);
+        ((LinearLayout.LayoutParams) restore.getLayoutParams()).width = 0; ((LinearLayout.LayoutParams) restore.getLayoutParams()).weight = 1; ((LinearLayout.LayoutParams) restore.getLayoutParams()).rightMargin = dp(8);
+        ((LinearLayout.LayoutParams) del.getLayoutParams()).width = 0; ((LinearLayout.LayoutParams) del.getLayoutParams()).weight = 1;
+        body.addView(two, new LinearLayout.LayoutParams(-1, -2));
+        restore.setOnClickListener(v -> cloudRun(1, url, code, pass, status, false));
+        del.setOnClickListener(v -> new AlertDialog.Builder(this)
+            .setMessage(L("Delete the cloud copy and its code? This phone keeps its own data."))
+            .setNegativeButton(L("Cancel"), null).setPositiveButton(L("Delete"), (d, w) -> cloudRun(2, url, code, pass, status, false)).show());
+    }
+
+    /** what: 0 back up, 1 restore, 2 delete. Runs off the main thread; the screen only shows a plain message. */
+    void cloudRun(final int what, EditText urlF, EditText codeF, EditText passF, final TextView status, final boolean replace) {
+        final String u = urlF.getText().toString().trim(), pw = passF.getText().toString();
+        String cd = codeF.getText().toString().trim().toLowerCase(Locale.ROOT);
+        if (cd.isEmpty() && what == 0) cd = Vault.newCode();   // the first backup makes the code
+        final String code = cd;
+        String bad = Sync.check(u, code, pw);
+        if (bad != null) { status.setTextColor(WARN); status.setText(L(bad)); return; }
+        codeF.setText(code);
+        status.setTextColor(TEXT);
+        status.setText(L("Working…"));
+        sp.edit().putString("sync_url", u).putString("sync_code", code).apply();
+        final String text = what == 0 ? backupText() : null;
+        new Thread(() -> {
+            final Sync.Out o = what == 0 ? Sync.backup(sp, u, code, pw, text, replace) : what == 1 ? Sync.restore(u, code, pw) : Sync.delete(u, code, pw);
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                status.setTextColor(o.ok ? OK : WARN);
+                status.setText(L(o.message));
+                if (o.ok) sp.edit().putString("sync_ver", what == 2 ? "0" : String.valueOf(o.version)).apply();
+                if (what == 1 && o.ok) {
+                    String err = restoreBackup(o.text);
+                    status.setTextColor(err == null ? OK : WARN);
+                    status.setText(L(err == null ? "Restored." : err));
+                    if (err == null) recreate();
+                }
+                if (what == 0 && o.conflict) new AlertDialog.Builder(this)
+                    .setMessage(L("A newer backup exists, maybe from another phone. Replace it with this phone's data?"))
+                    .setNegativeButton(L("Cancel"), null).setPositiveButton(L("Replace"), (d, w) -> cloudRun(0, urlF, codeF, passF, status, true)).show();
+            });
+        }).start();
+    }
+
+    // ---------- smart guidance: forecasts, rule suggestions and a "what if" test, from the driver's own saved offers ----------
+    void smart(LinearLayout root) {
+        section(root, "Smart guidance", null, null);
+        final LinearLayout c = smoothCard(root, 16);
+        final TextView loading = label(c, "Reading your saved offers…", 13, SUBTLE, "sans-serif", 0);
+        final Context ctx = this;
+        final Map<Long, Double> days = new java.util.HashMap<>();   // ride earnings per past day, today left out
+        long today0 = midnight();
+        for (Ride x : parseRides(sp)) { long d = Intel.dayStart(x.t); if (d < today0) days.put(d, (days.containsKey(d) ? days.get(d) : 0) + x.fare); }
+        final double[] range = Intel.earnings(days, Calendar.getInstance());
+        new Thread(() -> {
+            final List<Intel.Offer> offers = Store.get(ctx).recent(2000);
+            final Calendar now = Calendar.getInstance();
+            final Intel.Demand dem = Intel.demand(offers, now);
+            final List<Intel.Suggestion> sug = Intel.suggest(sp, offers);
+            List<Chaining.Area> wt = new ArrayList<>();
+            try { // where to wait now: the driver's own good pickup areas near here at this hour (needs location permission)
+                if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    android.location.Location l = AcceptService.lastLocation(ctx);
+                    if (l != null) wt = Chaining.rank(sp.getString("zones", ""), l.getLatitude(), l.getLongitude(), now.get(Calendar.HOUR_OF_DAY), 6, 2, 3);
+                }
+            } catch (Exception e) { /* no location: no places */ }
+            final List<Chaining.Area> wait = wt;
+            runOnUiThread(() -> {
+                if (isFinishing() || loading.getParent() == null) return;
+                c.removeView(loading);
+                boolean any = false;
+                if (range != null) {   // 1. outlook
+                    any = true;
+                    heading(c, "Today's outlook", null, 0);
+                    label(c, "₹" + Math.round(range[0]) + " – ₹" + Math.round(range[2]), 26, TEXT, "sans-serif-medium", 4);
+                    label(c, L("Most likely") + " ₹" + Math.round(range[1]) + "  ·  " + F("from your last %s similar days", String.valueOf(Math.min(days.size(), 6))), 12, SUBTLE, "sans-serif", 2);
+                }
+                if (dem.enough) {      // 2. busy hours
+                    if (any) divider(c, 14);
+                    any = true;
+                    heading(c, "Busy hours", "What you tend to be offered, not the whole city's demand.", any && range != null ? 14 : 0);
+                    StringBuilder sb = new StringBuilder();
+                    for (int h : dem.best(3)) sb.append(sb.length() > 0 ? "   ·   " : "").append(h % 12 == 0 ? 12 : h % 12).append(h < 12 ? " AM" : " PM");
+                    label(c, sb.toString(), 18, ACCENT, "sans-serif-medium", 8);
+                    int top = dem.best(1).isEmpty() ? 0 : dem.best(1).get(0);
+                    if (!dem.best(1).isEmpty()) label(c, F("About %s offers an hour at the busiest time", n(Math.rint(dem.offers[top] * 10) / 10)) + (dem.fare[top] > 0 ? "  ·  ₹" + Math.round(dem.fare[top]) + " " + L("average") : ""), 12, SUBTLE, "sans-serif", 2);
+                }
+                if (!wait.isEmpty()) { // 3. places
+                    if (any) divider(c, 14);
+                    any = true;
+                    heading(c, "Good places to wait", "Tap one to open it in Maps.", any ? 14 : 0);
+                    for (final Chaining.Area a : wait) {
+                        TextView t = label(c, a.name + "  ·  " + fmtDist(sp, a.distKm) + "  ·  ₹" + Math.round(a.avgFare) + " " + L("average"), 14, ACCENT, "sans-serif-medium", 8);
+                        t.setMinimumHeight(dp(40)); t.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                        t.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:" + a.lat + "," + a.lon + "?q=" + a.lat + "," + a.lon + "(" + android.net.Uri.encode(a.name) + ")"))));
+                    }
+                }
+                if (!dem.enough) {
+                    if (any) divider(c, 14);
+                    any = true;
+                    label(c, F("Saving your offers: %s so far. Forecasts start after %s days with the app on.", String.valueOf(offers.size()), String.valueOf(Intel.MIN_DAYS)), 13, SUBTLE, "sans-serif", any ? 14 : 0);
+                } else smartSuggestions(c, sug);
+                smartWhatIf(c);
+            });
+        }).start();
+    }
+
+    void smartSuggestions(final LinearLayout c, List<Intel.Suggestion> sug) {
+        divider(c, 14);
+        heading(c, "Suggestions", sug.isEmpty() ? null : "Based on your past offers. Nothing changes unless you tap.", 14);
+        if (sug.isEmpty()) { label(c, "Your rules look balanced for the offers you get.", 13, SUBTLE, "sans-serif", 6); return; }
+        for (final Intel.Suggestion s : sug) {
+            label(c, L(s.label) + ":  " + n(s.from) + "  →  " + n(s.to), 14, TEXT, "sans-serif-medium", 12);
+            label(c, F("Takes %s of %s rides (now %s) and lifts ₹/km from %s to %s.",
+                String.valueOf(s.after.accepted), String.valueOf(s.after.offers), String.valueOf(s.before.accepted),
+                String.format(Locale.US, "%.1f", s.before.perKm()), String.format(Locale.US, "%.1f", s.after.perKm())), 12, SUBTLE, "sans-serif", 2);
+            Button b = button(c, F("Use %s", n(s.to)), false, 8);
+            b.setOnClickListener(v -> { sp.edit().putString(s.key, n(s.to)).apply(); Toast.makeText(this, L("Saved"), Toast.LENGTH_SHORT).show(); money(); });
+        }
+    }
+
+    void smartWhatIf(final LinearLayout c) {
+        divider(c, 14);
+        final LinearLayout body = col();
+        body.setVisibility(View.GONE);
+        Button open = button(c, "Try a rule change", false, 14);
+        c.addView(body, new LinearLayout.LayoutParams(-1, -2));
+        open.setOnClickListener(v -> body.setVisibility(body.getVisibility() == View.GONE ? View.VISIBLE : View.GONE));
+        label(body, "See how your saved offers would have gone with other rules. Nothing is changed.", 12, SUBTLE, "sans-serif", 10);
+        LinearLayout two = row();
+        LinearLayout l = col(), r = col();
+        final EditText fare = field(l, "Minimum fare (₹)", "", sp.getString("fare", ""), InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL, 6);
+        final EditText pk = field(r, "Minimum ₹ per km", "", sp.getString("perkm", ""), InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL, 6);
+        r.setPadding(dp(10), 0, 0, 0);
+        two.addView(l, weight()); two.addView(r, weight());
+        body.addView(two, new LinearLayout.LayoutParams(-1, -2));
+        final TextView out = label(body, "", 13, TEXT, "sans-serif", 10);
+        Button go = button(body, "Test these rules", true, 10);
+        go.setOnClickListener(v -> {
+            out.setText(L("Working…"));
+            final Map<String, String> ch = new java.util.HashMap<>();
+            ch.put("fare", fare.getText().toString().trim().isEmpty() ? "0" : fare.getText().toString().trim());
+            ch.put("perkm", pk.getText().toString().trim().isEmpty() ? "0" : pk.getText().toString().trim());
+            final Context ctx = this;
+            new Thread(() -> {
+                List<Intel.Offer> offers = Store.get(ctx).recent(2000);
+                final Intel.Result now = Intel.replay(sp, new java.util.HashMap<String, String>(), offers), then = Intel.replay(sp, ch, offers);
+                runOnUiThread(() -> out.setText(offers.size() < 5 ? L("Not enough offers saved yet.") :
+                    F("Out of %s saved offers:\nYour rules now: %s rides, ₹%s, ₹%s/km.\nThese rules: %s rides, ₹%s, ₹%s/km.",
+                        String.valueOf(then.offers), String.valueOf(now.accepted), String.valueOf(Math.round(now.fare)), String.format(Locale.US, "%.1f", now.perKm()),
+                        String.valueOf(then.accepted), String.valueOf(Math.round(then.fare)), String.format(Locale.US, "%.1f", then.perKm()))
+                    + "\n" + L("Daily limits, break mode and distance from base are not replayed.")));
+            }).start();
+        });
+    }
+
+    static {   // headings and buttons of the new cards (not yet reviewed by native speakers, like the other translations)
+        I18n.a("Smart guidance", "स्मार्ट सलाह", "స్మార్ట్ సూచనలు");
+        I18n.a("Today's outlook", "आज का अनुमान", "ఈ రోజు అంచనా");
+        I18n.a("Busy hours", "व्यस्त समय", "రద్దీ సమయాలు");
+        I18n.a("Good places to wait", "रुकने के अच्छे स्थान", "వేచి ఉండటానికి మంచి ప్రదేశాలు");
+        I18n.a("Suggestions", "सुझाव", "సూచనలు");
+        I18n.a("Try a rule change", "नियम बदलकर देखें", "నియమాన్ని మార్చి చూడండి");
+        I18n.a("Test these rules", "ये नियम जाँचें", "ఈ నియమాలను పరీక్షించండి");
+        I18n.a("Cloud backup", "क्लाउड बैकअप", "క్లౌడ్ బ్యాకప్");
+        I18n.a("Set up cloud backup", "क्लाउड बैकअप सेट करें", "క్లౌడ్ బ్యాకప్ సెటప్ చేయండి");
+        I18n.a("Back up now", "अभी बैकअप लें", "ఇప్పుడే బ్యాకప్ చేయండి");
+        I18n.a("Restore from cloud", "क्लाउड से पुनर्स्थापित करें", "క్లౌడ్ నుండి పునరుద్ధరించండి");
+        I18n.a("Most likely", "सबसे संभावित", "ఎక్కువగా అవకాశం");
+    }
+
     // ---------- insights: simple averages over the stored rides (an estimate, not a model) ----------
     void insights(LinearLayout root) {
         section(root, "Insights", null, null);
@@ -1865,20 +2048,6 @@ public class MainActivity extends Activity {
         label(c, "Tap an area to open it in Maps. Areas come from the pickups of rides you accepted.", 12, SUBTLE, "sans-serif", 8);
         divider(c, 12);
         if (perDay.size() < 3) { label(c, "Not enough rides yet. Insights appear after 3 days of rides.", 13, SUBTLE, "sans-serif", 0); return; }
-        double all = 0; int same = 0; double sameSum = 0;
-        int dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK);
-        for (Map.Entry<Long, Double> e : perDay.entrySet()) {
-            if (e.getKey() == today) continue;
-            all += e.getValue();
-            cal.setTimeInMillis(e.getKey());
-            if (cal.get(Calendar.DAY_OF_WEEK) == dow) { same++; sameSum += e.getValue(); }
-        }
-        int past = perDay.containsKey(today) ? perDay.size() - 1 : perDay.size();
-        if (past > 0) {
-            double daily = same >= 2 ? sameSum / same : all / past;
-            label(c, L("Expected today") + ": ₹" + Math.round(daily), 15, TEXT, "sans-serif-medium", 0);
-            label(c, L("Expected this week") + ": ₹" + Math.round(all / past * 7), 14, TEXT, "sans-serif", 6);
-        }
         Integer[] hs = new Integer[24];
         for (int i = 0; i < 24; i++) hs[i] = i;
         Arrays.sort(hs, (a, b) -> Double.compare(hourFare[b], hourFare[a]));
@@ -1892,13 +2061,26 @@ public class MainActivity extends Activity {
     }
 
     static boolean unlocked = false;
+    static final Safety.Lock pinLock = new Safety.Lock();   // five wrong tries, then 30 seconds of waiting
+    AlertDialog pinDlg;
     void askPin() {
         final String pin = sp.getString("pin", "");
         if (pin.isEmpty() || unlocked) return;
+        if (pinDlg != null && pinDlg.isShowing()) return;   // already asking
         final EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        new AlertDialog.Builder(this).setTitle(L("Enter your PIN")).setView(e).setCancelable(false)
-            .setPositiveButton(L("Unlock"), (d, w) -> { if (hash(e.getText().toString()).equals(pin) || e.getText().toString().equals(pin)) unlocked = true; else askPin(); })
+        pinDlg = new AlertDialog.Builder(this).setTitle(L("Enter your PIN")).setView(e).setCancelable(false)
+            .setPositiveButton(L("Unlock"), (d, w) -> {
+                pinDlg = null;
+                long now = System.currentTimeMillis();
+                if (pinLock.locked(now)) { Toast.makeText(this, L("Too many tries. Wait") + " " + pinLock.secondsLeft(now) + " s", Toast.LENGTH_SHORT).show(); askPin(); return; }
+                String typed = e.getText().toString();
+                if (Safety.check(typed, pin)) {
+                    pinLock.ok();
+                    unlocked = true;
+                    if (Safety.needsUpgrade(pin)) sp.edit().putString("pin", Safety.make(typed)).apply();   // an older PIN is stored the new way once it works
+                } else { pinLock.failed(now); askPin(); }
+            })
             .setNegativeButton(L("Exit"), (d, w) -> finish()).show();
     }
     @Override protected void onStop() { super.onStop(); unlocked = false; }
@@ -2275,7 +2457,7 @@ public class MainActivity extends Activity {
                     .putString("maxhrs", hrs.getText().toString()).putString("cool", cool.getText().toString())
                     .putString("radius", n4(fromUi(sp, parse(rad)))).putString("minscore", score.getText().toString())
                     .putString("brk_every", brkEvery.getText().toString())
-                    .putString("pin", pin.getText().toString().trim().isEmpty() ? sp.getString("pin", "") : hash(pin.getText().toString().trim())).apply();
+                    .putString("pin", pin.getText().toString().trim().isEmpty() ? sp.getString("pin", "") : Safety.make(pin.getText().toString().trim())).apply();
                 break;
             }
             case 14: {
@@ -2305,6 +2487,7 @@ public class MainActivity extends Activity {
                             if (err == null) recreate();
                         }).show();
                 });
+                cloudBackup(c);
                 save[0] = () -> { };
                 break;
             }
@@ -2375,7 +2558,6 @@ public class MainActivity extends Activity {
         setContentView(frame);
         scheduleSummary(this);
         if (sp.getBoolean("onboarded", false)) show(0); else onboard();
-        askPin();
     }
 
     /** Back goes up one level: settings page to the settings list, any tab to Home, a setup step to the previous one. Only Home exits. */
@@ -2394,5 +2576,6 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (sp.getBoolean("onboarded", false)) show(tab); else onboard(); // refresh service status and history
+        askPin(); // every time the app comes to the front, not only when it starts (onStop locks it again)
     }
 }

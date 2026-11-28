@@ -116,7 +116,8 @@ public class AcceptService extends AccessibilityService {
         Long t = acceptedAt.get(key);
         return t != null && now - t < 120000;
     }
-    final Set<String> alerted = new HashSet<>(), skipped = new HashSet<>();
+    final Set<String> alerted = new HashSet<>(), skipped = new HashSet<>(), offered = new HashSet<>();
+    static final boolean LOG_SAMPLE = false; // the in-app sample screen never feeds the offer log (a test build flips this)
     List<Card> lastCards = new ArrayList<>();
     final List<ChipView> chips = new ArrayList<>();
     final List<int[]> chipBase = new ArrayList<>(); // per chip: x, y beside the fare, fare height, pickup-row top, pickup-row height
@@ -259,7 +260,7 @@ public class AcceptService extends AccessibilityService {
         lastCards = cards;
 
         if (cards.isEmpty()) {
-            alerted.clear(); skipped.clear();
+            alerted.clear(); skipped.clear(); offered.clear();
             h.removeCallbacks(tick);
             removeChips();
             sp.edit().putString("dump", "pkg=" + pkg + "\nresult=no ride request on screen\n\n" + dump).apply();
@@ -322,6 +323,9 @@ public class AcceptService extends AccessibilityService {
         for (Card c : cards) {
             if (alerted.add(c.key) && c.verdict >= 0 && (bestNew == null || c.verdict > bestNew.verdict)) bestNew = c;
             if (c.reason != null && skipped.add(c.key)) MainActivity.addSkip(sp, c.reason, c.fare);
+            if (offered.add(c.key) && (LOG_SAMPLE || !pkg.equals(getPackageName()))) { // first sight of this offer: remember it for the forecasts, never in the way
+                try { Store.get(this).log(now, pkg, c.key, c.fare, c.pickup, c.drop, c.mins, c.type, c.reason); Health.record(sp, c.pickup, c.drop); } catch (Exception ex) { /* optional */ }
+            }
         }
         if (bestNew != null) notifyRide(sp, bestNew);
 
@@ -333,6 +337,7 @@ public class AcceptService extends AccessibilityService {
             pendingKey = chosen.key; pendingUntil = now + delay + 1500;
             acceptedAt.put(chosen.key, now);
             if (!pkg.equals(getPackageName())) { MainActivity.addRide(sp, pkg, chosen); geocodePickup(sp, chosen.pickupAddr, chosen.fare); }
+            try { Store.get(this).markAccepted(chosen.key); } catch (Exception ex) { /* optional */ }
             h.postDelayed(() -> tap(chosen.accept), delay);
             if (trip) h.postDelayed(() -> showTrip(chosen), delay + 700);
         } else if (reject && now - lastClick >= 4000) {
@@ -379,6 +384,7 @@ public class AcceptService extends AccessibilityService {
                 if (recentlyAccepted(c.key, now)) return; // already saved
                 acceptedAt.put(c.key, now);
                 if (!pkg.equals(getPackageName())) { MainActivity.addRide(sp, pkg, c); geocodePickup(sp, c.pickupAddr, c.fare); }
+                try { Store.get(this).markAccepted(c.key); } catch (Exception ex) { /* optional */ }
                 if (sp.getBoolean("trip", true)) showTrip(c);
                 return;
             }
@@ -694,6 +700,36 @@ public class AcceptService extends AccessibilityService {
     // =====================================================================
     // trip details after accepting
     // =====================================================================
+    /** Ride chaining: finds the drop on the map and, if the driver's own history has a good pickup area near it, adds one line to the trip card. */
+    void chainHint(final SharedPreferences sp, final Card c, final LinearLayout box) {
+        if (c.dropAddr == null || c.dropAddr.trim().length() < 4 || sp.getString("zones", "").isEmpty() || !android.location.Geocoder.isPresent()) return;
+        final android.location.Location near = lastLocation(this);
+        final java.util.Calendar arrive = java.util.Calendar.getInstance();
+        arrive.add(java.util.Calendar.MINUTE, Math.max(0, c.mins));   // the hour the driver will be at the drop
+        final int hour = arrive.get(java.util.Calendar.HOUR_OF_DAY);
+        final String addr = c.dropAddr;
+        new Thread(() -> {
+            try {
+                android.location.Geocoder g = new android.location.Geocoder(this, Locale.getDefault());
+                List<android.location.Address> r = near == null ? g.getFromLocationName(addr, 1)
+                    : g.getFromLocationName(addr, 1, near.getLatitude() - 0.5, near.getLongitude() - 0.5, near.getLatitude() + 0.5, near.getLongitude() + 0.5);
+                if (r == null || r.isEmpty()) return;
+                List<Chaining.Area> best = Chaining.rank(sp.getString("zones", ""), r.get(0).getLatitude(), r.get(0).getLongitude(), hour, 4, 2, 1);
+                if (best.isEmpty()) return;
+                final Chaining.Area a = best.get(0);
+                final String line = I18n.t(sp, "Next") + ": " + a.name + "  ·  " + MainActivity.fmtDist(sp, a.distKm) + " " + I18n.t(sp, "from the drop")
+                    + "  ·  " + I18n.t(sp, "usually") + " ₹" + Math.round(a.avgFare);
+                h.post(() -> {
+                    if (tripView != box) return;   // the card was closed meanwhile
+                    TextView t = text(line, 13, pSub, false);
+                    LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, -2);
+                    tl.topMargin = (int) (10 * density());
+                    box.addView(t, Math.max(0, box.getChildCount() - 1), tl);   // the buttons are the last child, so this goes just above them
+                });
+            } catch (Exception e) { /* no network or no result: no hint */ }
+        }).start();
+    }
+
     void showTrip(Card c) {
         removeTrip();
         SharedPreferences sp = prefs();
@@ -759,6 +795,7 @@ public class AcceptService extends AccessibilityService {
         lp.gravity = Gravity.CENTER;
         tripView = box;
         wm().addView(box, lp);
+        try { chainHint(sp, c, box); } catch (Exception ex) { /* a hint is optional */ }
         if (sp.getBoolean("voice", false)) sayTrip(sp, c);
         h.removeCallbacks(hideTrip);
         h.postDelayed(hideTrip, sp.getBoolean("voice", false) ? 10000 : 90000); // voice-first closes the card itself; otherwise never block the screen for good
@@ -1059,98 +1096,12 @@ public class AcceptService extends AccessibilityService {
 
     /** Returns a plain-language reason the ride does not meet the filters, or null if it does. */
     static String decide(SharedPreferences sp, Double fare, Double km, Double drop, int mins, String type) {
-        if (sp.getBoolean("break_on", false)) return I18n.t(sp, "You are on a break");
-        double minFare = MainActivity.eff(sp, "fare", 0);
-        boolean orMode = sp.getBoolean("or_mode", false); // ponytail: OR covers fare vs earnings-per-km only, the pair drivers actually trade off
-        double pkMin = MainActivity.eff(sp, "perkm", 0), pkNow = MainActivity.perKm(fare, km, drop);
-        boolean pkOk = pkMin > 0 && !Double.isNaN(pkNow) && pkNow >= pkMin;
-        if (fare < minFare && !(orMode && pkOk))
-            return String.format(Locale.US, I18n.t(sp, "Fare ₹%s is below your minimum of ₹%s"), MainActivity.n(fare), MainActivity.n(minFare));
-        double rejLo = MainActivity.pref(sp, "rejlo", 0), rejHi = MainActivity.pref(sp, "rejhi", 0);
-        if (rejHi > 0 && fare >= rejLo && fare <= rejHi) // ponytail: fare range only, add per-filter ranges if needed
-            return String.format(Locale.US, I18n.t(sp, "Fare ₹%s is inside your reject range of ₹%s to ₹%s"), MainActivity.n(fare), MainActivity.n(rejLo), MainActivity.n(rejHi));
-        double trip = (km == null ? 0 : km) + (drop == null ? 0 : drop);
-        double maxFare = MainActivity.pref(sp, "maxfare", 0);
-        if (maxFare > 0 && fare > maxFare)
-            return String.format(Locale.US, I18n.t(sp, "Fare ₹%s is above your maximum of ₹%s"), MainActivity.n(fare), MainActivity.n(maxFare));
-        double minTrip = MainActivity.pref(sp, "mintrip", 0), maxTrip = MainActivity.pref(sp, "maxtrip", 0);
-        if ((minTrip > 0 || maxTrip > 0) && trip == 0) return I18n.t(sp, "Distance not shown, so trip length can't be checked");
-        if (minTrip > 0 && trip < minTrip)
-            return String.format(Locale.US, I18n.t(sp, "Trip %s is shorter than your minimum of %s"), MainActivity.fmtDist(sp, trip), MainActivity.fmtDist(sp, minTrip));
-        if (maxTrip > 0 && trip > maxTrip)
-            return String.format(Locale.US, I18n.t(sp, "Trip %s is longer than your limit of %s"), MainActivity.fmtDist(sp, trip), MainActivity.fmtDist(sp, maxTrip));
-        double maxMins = MainActivity.pref(sp, "maxmins", 0);
-        if (maxMins > 0 && mins >= 0 && mins > maxMins)
-            return String.format(Locale.US, I18n.t(sp, "Ride takes %s min, longer than your limit of %s"), String.valueOf(mins), MainActivity.n(maxMins));
-        double net = fare - MainActivity.costPerKm(sp, type) * trip; // fuel only; ponytail: add maintenance per km if wanted
-        double minProfit = MainActivity.pref(sp, "minprofit", 0);
-        if (minProfit > 0 && net < minProfit)
-            return String.format(Locale.US, I18n.t(sp, "Profit ₹%s after fuel is below your minimum of ₹%s"), MainActivity.n(Math.round(net)), MainActivity.n(minProfit));
-        double minNetKm = MainActivity.pref(sp, "minnetkm", 0);
-        if (minNetKm > 0) {
-            if (trip == 0) return I18n.t(sp, "Distance not shown, so profit per km can't be checked");
-            if (net / trip < minNetKm)
-                return String.format(Locale.US, I18n.t(sp, "Profit ₹%s per km after fuel is below your minimum of ₹%s"), String.format(Locale.US, "%.1f", net / trip), MainActivity.n(minNetKm));
-        }
-        double minHr = MainActivity.pref(sp, "minhr", 0);
-        if (minHr > 0 && mins > 0 && net / (mins / 60.0) < minHr)
-            return String.format(Locale.US, I18n.t(sp, "Profit ₹%s per hour is below your minimum of ₹%s"), MainActivity.n(Math.round(net / (mins / 60.0))), MainActivity.n(minHr));
-        double dayRides = MainActivity.pref(sp, "dayrides", 0), dayKm = MainActivity.pref(sp, "daykm", 0);
-        if (dayRides > 0 || dayKm > 0) {
-            int n = 0; double kms = 0;
-            for (MainActivity.Ride r : MainActivity.parseRides(sp)) if (r.t >= MainActivity.midnight()) { n++; kms += r.km(); }
-            if (dayRides > 0 && n >= dayRides) return String.format(Locale.US, I18n.t(sp, "Daily limit of %s rides reached"), MainActivity.n(dayRides));
-            if (dayKm > 0 && kms >= dayKm) return String.format(Locale.US, I18n.t(sp, "Daily limit of %s reached"), MainActivity.fmtDist(sp, dayKm));
-        }
-        double goal = MainActivity.pref(sp, "goal", 0);
-        if (goal > 0 && sp.getBoolean("goal_stop", false)) {
-            double earned = 0;
-            for (MainActivity.Ride r : MainActivity.parseRides(sp)) if (r.t >= MainActivity.midnight()) earned += r.fare;
-            if (earned >= goal) return I18n.t(sp, "Daily goal reached, auto-accept paused");
-        }
-        String sf = sp.getString("shift_from", ""), st = sp.getString("shift_to", "");
-        if (!sf.isEmpty() && !st.isEmpty()) try {
-            int a = Integer.parseInt(sf), b = Integer.parseInt(st), hr = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
-            boolean inside = a == b || (a < b ? hr >= a && hr < b : hr >= a || hr < b);
-            if (!inside) return String.format(Locale.US, I18n.t(sp, "Outside your shift hours (%s:00 to %s:00)"), sf, st);
-        } catch (Exception e) { /* bad hour typed: no shift limit */ }
-        double maxHrs = MainActivity.pref(sp, "maxhrs", 0);
-        if (maxHrs > 0) {
-            long first = Long.MAX_VALUE;
-            for (MainActivity.Ride r : MainActivity.parseRides(sp)) if (r.t >= MainActivity.midnight() && r.t < first) first = r.t;
-            if (first != Long.MAX_VALUE && System.currentTimeMillis() - first > maxHrs * 3600000L)
-                return String.format(Locale.US, I18n.t(sp, "You have worked more than %s hours today"), MainActivity.n(maxHrs));
-        }
-        double radius = MainActivity.pref(sp, "radius", 0);
-        if (radius > 0 && awayKm >= 0 && awayKm > radius) // unknown location (-1) never blocks a ride
-            return String.format(Locale.US, I18n.t(sp, "You are %s from your base, outside your %s area"), MainActivity.fmtDist(sp, awayKm), MainActivity.fmtDist(sp, radius));
-        double minScore = MainActivity.pref(sp, "minscore", 0);
-        if (minScore > 0) {
-            int sc = MainActivity.score(sp, fare, trip, type);
-            if (sc < 0) return I18n.t(sp, "Distance not shown, so the ride score can't be checked");
-            if (sc < minScore)
-                return String.format(Locale.US, I18n.t(sp, "Ride score %s is below your minimum of %s"), String.valueOf(sc), MainActivity.n(minScore));
-        }
-        double maxKm = MainActivity.eff(sp, "dist", 0);
-        if (maxKm > 0) {
-            if (km == null) return I18n.t(sp, "Pickup distance not shown, so it can't be checked");
-            if (km > maxKm)
-                return String.format(Locale.US, I18n.t(sp, "Pickup %s is farther than your limit of %s"), MainActivity.fmtDist(sp, km), MainActivity.fmtDist(sp, maxKm));
-        }
-        double maxDrop = MainActivity.pref(sp, "dropmax", 0);
-        if (maxDrop > 0) {
-            if (drop == null) return I18n.t(sp, "Drop distance not shown, so it can't be checked");
-            if (drop > maxDrop)
-                return String.format(Locale.US, I18n.t(sp, "Drop %s is farther than your limit of %s"), MainActivity.fmtDist(sp, drop), MainActivity.fmtDist(sp, maxDrop));
-        }
-        double minPk = MainActivity.eff(sp, "perkm", 0);
-        if (minPk > 0 && !(orMode && minFare > 0 && fare >= minFare)) {
-            double pk = MainActivity.perKm(fare, km, drop);
-            if (Double.isNaN(pk)) return I18n.t(sp, "Distance not shown, so earnings per km can't be checked");
-            if (pk < minPk)
-                return String.format(Locale.US, I18n.t(sp, "Pays ₹%s per km, below your minimum of ₹%s"), String.format(Locale.US, "%.1f", pk), MainActivity.n(minPk));
-        }
-        return null;
+        return Engine.decide(sp, fare, km, drop, mins, type, awayKm, () -> {
+            Engine.Day d = new Engine.Day();
+            long mid = MainActivity.midnight();
+            for (MainActivity.Ride r : MainActivity.parseRides(sp)) if (r.t >= mid) { d.rides++; d.km += r.km(); d.earned += r.fare; if (r.t < d.first) d.first = r.t; }
+            return d;
+        }, java.util.Calendar.getInstance());
     }
 
     // own tree walk: findAccessibilityNodeInfosByText returns nothing on Rapido's overlay

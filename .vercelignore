@@ -4,3 +4,9 @@ debug.keystore
 build/
 test/
 reel/
+release.keystore
+release.pass
+build_dev/
+backend/
+tools/
+docs/

@@ -21,6 +21,7 @@ s = io.open(p, encoding="utf-8").read()
 n = s.count("if (!pkg.equals(getPackageName())) { MainActivity.addRide(")
 assert n == 2, n
 s = s.replace("if (!pkg.equals(getPackageName())) { MainActivity.addRide(", "if (true) { MainActivity.addRide(")
+s = s.replace("LOG_SAMPLE = false", "LOG_SAMPLE = true")   # the sample screen's offers feed the offer log in this build
 io.open(p, "w", encoding="utf-8", newline="\n").write(s)
 
 r = subprocess.run(["powershell", "-NoProfile", "-File", os.path.join(DST, "build.ps1")], cwd=DST, capture_output=True, text=True)

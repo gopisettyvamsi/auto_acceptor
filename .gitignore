@@ -5,3 +5,10 @@ node_modules/
 .vercel
 public/*.idsig
 reel/clips/
+build_dev/
+
+release.keystore
+release.pass
+__pycache__/
+reel/check/
+reel/preview/
