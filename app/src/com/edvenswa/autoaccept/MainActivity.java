@@ -1618,6 +1618,7 @@ public class MainActivity extends Activity {
         I18n.a("Effective hours", "प्रभावी घंटे", "ప్రభావవంతమైన గంటలు");
         I18n.a("Gross hours", "कुल घंटे", "మొత్తం గంటలు");
         I18n.a("now", "अभी", "ఇప్పుడు");
+        I18n.a("Pick on the map", "नक्शे पर चुनें", "మ్యాప్‌లో ఎంచుకోండి");
         I18n.a("Areas to avoid", "बचने के क्षेत्र", "తప్పించాల్సిన ప్రాంతాలు");
         I18n.a("In an area you avoid", "आपके बचने वाले क्षेत्र में", "మీరు తప్పించే ప్రాంతంలో ఉంది");
         I18n.a("Checking the area", "क्षेत्र जाँच रहे हैं", "ప్రాంతాన్ని తనిఖీ చేస్తున్నాం");
@@ -2429,12 +2430,14 @@ public class MainActivity extends Activity {
                 CheckBox goOn = check("Go To: prefer rides heading to my areas", sp.getBoolean("goto_on", false));
                 c.addView(goOn);
                 EditText goAreas = field(c, "Go To areas", "Comma-separated place names that appear in drop addresses, for example Kukatpally, KPHB.", sp.getString("goto_areas", ""), InputType.TYPE_CLASS_TEXT, 4);
+                button(c, "Pick on the map", false, 4).setOnClickListener(v -> { save[0].run(); startActivity(new Intent(this, AvoidMapActivity.class).putExtra("mode", "goto_areas")); });
                 divider(c, 12);
                 CheckBox stayOn = check("Stay In: prefer rides inside my area", sp.getBoolean("stay_on", false));
                 LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
                 sl.topMargin = dp(12);
                 c.addView(stayOn, sl);
                 EditText stayAreas = field(c, "Stay In areas", "Place names. Both the pickup and the drop must be inside.", sp.getString("stay_areas", ""), InputType.TYPE_CLASS_TEXT, 4);
+                button(c, "Pick on the map", false, 4).setOnClickListener(v -> { save[0].run(); startActivity(new Intent(this, AvoidMapActivity.class).putExtra("mode", "stay_areas")); });
                 divider(c, 16);
                 label(c, "Areas to avoid", 16, TEXT, "sans-serif-medium", 14);
                 label(c, "Rides picked up in these areas, or dropping in them, are not auto-accepted. Pick them on a map.", 13, SUBTLE, "sans-serif", 4);

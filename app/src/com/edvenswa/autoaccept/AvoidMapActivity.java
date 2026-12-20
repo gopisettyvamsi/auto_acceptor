@@ -23,10 +23,13 @@ import java.util.Locale;
 public class AvoidMapActivity extends Activity {
     WebView web;
     SharedPreferences sp;
+    String mode = "avoid"; // "avoid" draws circles; "goto_areas" / "stay_areas" add a place name to that text setting
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         sp = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+        String m = getIntent().getStringExtra("mode");
+        if ("goto_areas".equals(m) || "stay_areas".equals(m)) mode = m;
         web = new WebView(this);
         WebSettings ws = web.getSettings();
         ws.setJavaScriptEnabled(true);
@@ -54,10 +57,11 @@ public class AvoidMapActivity extends Activity {
                 double lat = 20.5937, lon = 78.9629; int zoom = 5; // all of India until we know better
                 if (here != null) { lat = here.getLatitude(); lon = here.getLongitude(); zoom = 13; }
                 else if (!zs.isEmpty()) { lat = zs.get(0).lat; lon = zs.get(0).lon; zoom = 13; }
-                o.put("lat", lat).put("lon", lon).put("zoom", zoom).put("zones", arr);
+                o.put("lat", lat).put("lon", lon).put("zoom", zoom).put("zones", mode.equals("avoid") ? arr : new JSONArray());
+                o.put("mode", mode).put("names", mode.equals("avoid") ? "" : sp.getString(mode, ""));
                 o.put("t", new JSONObject()
-                    .put("title", I18n.t(sp, "Areas to avoid")).put("done", I18n.t(sp, "Done"))
-                    .put("hint", I18n.t(sp, "Tap the map to choose an area. Rides picked up in it, or dropping in it, are not auto-accepted."))
+                    .put("title", I18n.t(sp, mode.equals("avoid") ? "Areas to avoid" : "Pick on the map")).put("done", I18n.t(sp, "Done"))
+                    .put("hint", I18n.t(sp, mode.equals("avoid") ? "Tap the map to choose an area. Rides picked up in it, or dropping in it, are not auto-accepted." : "Tap the map to add the place name to your list."))
                     .put("note", I18n.t(sp, "Needs internet to show the map. Your areas stay on this phone."))
                     .put("radius", I18n.t(sp, "Radius")).put("name", I18n.t(sp, "Area name (optional)"))
                     .put("add", I18n.t(sp, "Add area")).put("cancel", I18n.t(sp, "Cancel")).put("remove", I18n.t(sp, "Remove")));
@@ -68,6 +72,11 @@ public class AvoidMapActivity extends Activity {
         @JavascriptInterface public void add(double lat, double lon, double radius, String name) {
             String n = name == null ? "" : name.trim();
             if (n.isEmpty()) n = placeName(lat, lon);
+            if (!mode.equals("avoid")) { // a plain place name, matched against addresses like the typed ones
+                String old = sp.getString(mode, "").trim();
+                if (!n.isEmpty()) sp.edit().putString(mode, old.isEmpty() ? n : old + ", " + n.replace(",", " ")).apply();
+                return;
+            }
             sp.edit().putString("avoid", Avoid.add(sp.getString("avoid", ""), lat, lon, radius, n)).apply();
         }
 

@@ -41,7 +41,7 @@
   function hint() {
     bar.innerHTML = '<div id="hint"></div><div class="small"></div>';
     bar.querySelector('#hint').textContent = T.hint;
-    bar.querySelector('.small').textContent = T.note;
+    bar.querySelector('.small').textContent = init.names ? init.names : T.note;
   }
 
   function refresh() {
@@ -73,12 +73,12 @@
     clearPending();
     pending = e.latlng;
     pendingMarker = L.circle(pending, { radius: 500, color: '#1c1c1c', fillColor: '#ffd22e', fillOpacity: 0.35, weight: 2 }).addTo(map);
-    bar.innerHTML = '<div id="hint"></div><input type="range" id="r" min="200" max="3000" step="100" value="500">' +
+    bar.innerHTML = '<div id="hint"></div><input type="range" id="r" min="200" max="3000" step="100" value="500"' + (init.mode == 'avoid' ? '' : ' style="display:none"') + '>' +
       '<input type="text" id="n" maxlength="40" style="margin-top:8px">' +
       '<div class="row"><button id="c"></button><button id="a" class="p"></button></div>';
     var hintEl = bar.querySelector('#hint'), r = bar.querySelector('#r'), n = bar.querySelector('#n');
     n.placeholder = T.name;
-    function label() { var v = +r.value; hintEl.textContent = T.radius + ': ' + (v >= 1000 ? (v / 1000).toFixed(1) + ' km' : v + ' m'); pendingMarker.setRadius(v); }
+    function label() { if (init.mode != 'avoid') { hintEl.textContent = T.name; pendingMarker.setRadius(300); return; } var v = +r.value; hintEl.textContent = T.radius + ': ' + (v >= 1000 ? (v / 1000).toFixed(1) + ' km' : v + ' m'); pendingMarker.setRadius(v); }
     r.oninput = label; label();
     var c = bar.querySelector('#c'); c.textContent = T.cancel; c.onclick = function () { clearPending(); hint(); };
     var a = bar.querySelector('#a'); a.textContent = T.add;
