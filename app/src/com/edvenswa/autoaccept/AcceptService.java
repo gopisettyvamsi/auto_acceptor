@@ -137,35 +137,79 @@ public class AcceptService extends AccessibilityService {
     final SharedPreferences.OnSharedPreferenceChangeListener prefL = (s, k) -> {
         if ("on".equals(k) || "notif".equals(k) || "lang".equals(k)) refreshNote();
         if ("on".equals(k)) {
-            if (!s.getBoolean("duty_seen", false)) logSession(s, s.getBoolean("on", false)); // the driver app's duty switch wins once seen
             updateBubbleRing();
             if (s.getBoolean("voice", false)) say(s, lang -> I18n.tl(lang, s.getBoolean("on", false) ? "Auto-accept is on" : "Auto-accept is paused"));
         }
         if ("bubble".equals(k) && !s.getBoolean("bubble", true)) removeBubble();
     };
 
-    /** In/out timetable: one pair per stretch of auto-accept being on while the service runs. */
-    static void logSession(SharedPreferences s, boolean on) {
-        String old = s.getString("sess", ""), now = Sessions.mark(old, on, System.currentTimeMillis());
+    /** In/out timetable, independent of the auto-accept switch. */
+    static void logSession(SharedPreferences s, boolean on) { logSession(s, on, System.currentTimeMillis()); }
+
+    static void logSession(SharedPreferences s, boolean on, long at) {
+        String old = s.getString("sess", ""), now = Sessions.mark(old, on, at);
         if (!now.equals(old)) s.edit().putString("sess", now).apply();
     }
 
-    /** Once the driver app's own ON DUTY / OFF DUTY switch has been seen, that switch is the attendance clock. */
+    // Attendance without a recognised duty switch: working = the driver app is being used. A session ends at the last time the
+    // driver app was seen once it has been quiet for IDLE_MS. Once the app's own duty switch has been read, that switch decides instead.
+    static final long IDLE_MS = 15 * 60_000;
+    long lastDriverSeen, lastDriverSave;
+    final Runnable idleClose = () -> {
+        SharedPreferences sp = prefs();
+        if (!sp.getBoolean("duty_seen", false) && System.currentTimeMillis() - lastDriverSeen >= IDLE_MS) logSession(sp, false, lastDriverSeen);
+    };
+
+    void noteDriverActive(SharedPreferences sp) {
+        long t = System.currentTimeMillis();
+        lastDriverSeen = t;
+        if (sp.getBoolean("duty_seen", false)) return;
+        if (t - lastDriverSave > 30_000) { // at most one write every 30 s
+            lastDriverSave = t;
+            sp.edit().putLong("drv_last", t).apply();
+            logSession(sp, true, t);
+        }
+        h.removeCallbacks(idleClose);
+        h.postDelayed(idleClose, IDLE_MS);
+    }
+
+    /** After a restart or a kill, an open session ends when the driver app was last seen. */
+    void closeStaleSession(SharedPreferences sp) {
+        long last = sp.getLong("drv_last", 0);
+        if (!sp.getBoolean("duty_seen", false) && last > 0 && System.currentTimeMillis() - last >= IDLE_MS) logSession(sp, false, last);
+    }
+
     long lastDutyLook;
     void checkDuty(String pkg) {
         long t = System.currentTimeMillis();
         if (t - lastDutyLook < 1500) return; // cheap: at most one look per 1.5 s
         lastDutyLook = t;
-        AccessibilityNodeInfo r = getRootInActiveWindow();
-        if (r == null || !pkg.contentEquals(r.getPackageName())) return;
-        int duty = -1;
-        List<AccessibilityNodeInfo> hits = r.findAccessibilityNodeInfosByText("duty");
-        if (hits != null) for (AccessibilityNodeInfo n : hits) {
-            int v = n.getText() == null ? -1 : Duty.parse(n.getText().toString());
-            if (v >= 0) duty = v;
+        List<AccessibilityNodeInfo> roots = new ArrayList<>();
+        for (AccessibilityWindowInfo w : getWindows()) {
+            if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue; // not our own bubble
+            AccessibilityNodeInfo wr = w.getRoot();
+            if (wr != null && pkg.contentEquals(wr.getPackageName())) roots.add(wr);
         }
-        if (duty < 0) return;
+        if (roots.isEmpty()) {
+            AccessibilityNodeInfo ar = getRootInActiveWindow();
+            if (ar != null && pkg.contentEquals(ar.getPackageName())) roots.add(ar);
+        }
+        int duty = -1;
+        StringBuilder seen = new StringBuilder(); // what the app showed, so a label that is not recognised can be seen in the Timetable
+        for (AccessibilityNodeInfo root : roots) for (String q : new String[]{"duty", "online", "offline"}) {
+            List<AccessibilityNodeInfo> hits = root.findAccessibilityNodeInfosByText(q);
+            if (hits == null) continue;
+            for (AccessibilityNodeInfo n : hits) {
+                String tx = n.getText() == null ? "" : n.getText().toString(), ds = n.getContentDescription() == null ? "" : n.getContentDescription().toString();
+                int v = Math.max(Duty.parse(tx), Duty.parse(ds));
+                if (v >= 0) duty = v;
+                if (seen.length() < 300) seen.append(tx.isEmpty() ? ds : tx).append(v >= 0 ? " [ok]" : "").append(" | ");
+            }
+        }
         SharedPreferences sp = prefs();
+        String dbg = seen.toString();
+        if (!dbg.equals(sp.getString("duty_dbg", ""))) sp.edit().putString("duty_dbg", dbg).apply();
+        if (duty < 0) return;
         if (!sp.getBoolean("duty_seen", false)) sp.edit().putBoolean("duty_seen", true).apply();
         logSession(sp, duty == 1);
     }
@@ -182,7 +226,7 @@ public class AcceptService extends AccessibilityService {
         else registerReceiver(toggleRcv, f);
         prefs().edit().remove("chip_dx").remove("chip_dy").apply(); // older builds saved one drag offset for every chip
         prefs().registerOnSharedPreferenceChangeListener(prefL);
-        if (!prefs().getBoolean("duty_seen", false)) logSession(prefs(), prefs().getBoolean("on", false));
+        closeStaleSession(prefs());
         refreshNote();
         MainActivity.scheduleSummary(this);
     }
@@ -234,7 +278,7 @@ public class AcceptService extends AccessibilityService {
             else if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 && !pkg.startsWith("com.android.systemui") && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) removeBubble();
         }
-        if (watched && !pkg.equals(getPackageName())) checkDuty(pkg);
+        if (watched && !pkg.equals(getPackageName())) { checkDuty(pkg); noteDriverActive(sp); }
         boolean auto = sp.getBoolean("on", false), showChip = sp.getBoolean("chip", true), reject = sp.getBoolean("reject", false);
         boolean trip = sp.getBoolean("trip", true);
         // rides are logged whatever the switches say, so a watched driver app is always read (chips only show if enabled)

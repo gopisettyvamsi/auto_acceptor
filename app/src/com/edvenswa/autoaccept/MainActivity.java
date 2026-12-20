@@ -1544,11 +1544,13 @@ public class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         long[] b = dayBounds(0);
         Sessions.Day d = Sessions.day(sp.getString("sess", ""), b[0], b[1], now);
+        final long cap = Sessions.cap(pref(sp, "hours_cap", 4)); // Settings, Goals & alerts; 0 = no limit
+        final boolean over = d.overCap(cap);
         section(root, "Today's hours", "Timetable", this::timetable);
         LinearLayout c = card(root, 0);
         LinearLayout r = row();
         LinearLayout e = col();
-        label(e, Sessions.dur(d.effective), 20, d.overCap() ? WARN : TEXT, "sans-serif-medium", 0);
+        label(e, Sessions.dur(d.effective), 20, over ? WARN : TEXT, "sans-serif-medium", 0);
         label(e, L("Effective hours"), 12, SUBTLE, "sans-serif", 0);
         r.addView(e, weight());
         LinearLayout g = col();
@@ -1556,17 +1558,19 @@ public class MainActivity extends Activity {
         label(g, L("Gross hours"), 12, SUBTLE, "sans-serif", 0);
         r.addView(g, weight());
         c.addView(r);
-        LinearLayout track = new LinearLayout(this);
-        track.setWeightSum(1f);
-        track.setBackground(shape(LINE, 4, 0));
-        View bar = new View(this);
-        bar.setBackground(shape(d.overCap() ? WARN : ACCENT, 4, 0));
-        track.addView(bar, new LinearLayout.LayoutParams(0, -1, (float) Math.max(0.03, Math.min(1.0, d.effective / (double) Sessions.CAP))));
-        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, dp(6));
-        tl.topMargin = dp(12);
-        c.addView(track, tl);
-        label(c, d.overCap() ? L("You have reached 4 hours today. Take a break.") : F("Daily limit: %s of 4h", Sessions.dur(d.effective)), 12,
-            d.overCap() ? WARN : SUBTLE, "sans-serif", 6);
+        if (cap > 0) { // the daily limit is optional: no bar and no warning when it is 0
+            LinearLayout track = new LinearLayout(this);
+            track.setWeightSum(1f);
+            track.setBackground(shape(LINE, 4, 0));
+            View bar = new View(this);
+            bar.setBackground(shape(over ? WARN : ACCENT, 4, 0));
+            track.addView(bar, new LinearLayout.LayoutParams(0, -1, (float) Math.max(0.03, Math.min(1.0, d.effective / (double) cap))));
+            LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, dp(6));
+            tl.topMargin = dp(12);
+            c.addView(track, tl);
+            label(c, over ? F("You have reached your daily limit of %s. Take a break.", Sessions.dur(cap)) : F("Daily limit: %s of %s", Sessions.dur(d.effective), Sessions.dur(cap)), 12,
+                over ? WARN : SUBTLE, "sans-serif", 6);
+        }
         c.setContentDescription(L("Today's hours") + ": " + L("Effective hours") + " " + Sessions.dur(d.effective) + ", " + L("Gross hours") + " " + Sessions.dur(d.gross));
     }
 
@@ -1579,6 +1583,7 @@ public class MainActivity extends Activity {
         SimpleDateFormat tf = new SimpleDateFormat("h:mm:ss a", Locale.getDefault()), df = new SimpleDateFormat("EEE d MMM", Locale.getDefault());
         long now = System.currentTimeMillis();
         String s = sp.getString("sess", "");
+        final long cap = Sessions.cap(pref(sp, "hours_cap", 4));
         boolean any = false;
         for (int back = 0; back < 7; back++) {
             long[] b = dayBounds(back);
@@ -1594,9 +1599,13 @@ public class MainActivity extends Activity {
                 rl.topMargin = dp(8);
                 box.addView(r, rl);
             }
-            label(box, L("Effective hours") + " " + Sessions.dur(d.effective) + "  \u00b7  " + L("Gross hours") + " " + Sessions.dur(d.gross), 12, d.overCap() ? WARN : SUBTLE, "sans-serif", 8);
+            label(box, L("Effective hours") + " " + Sessions.dur(d.effective) + "  \u00b7  " + L("Gross hours") + " " + Sessions.dur(d.gross), 12, d.overCap(cap) ? WARN : SUBTLE, "sans-serif", 8);
         }
-        if (!any) label(box, "No sessions yet. Go on duty in your driver app, or switch auto-accept on.", 13, SUBTLE, "sans-serif", 12);
+        if (!any) {
+            label(box, "No sessions yet. The timetable starts when you go on duty or open your driver app.", 13, SUBTLE, "sans-serif", 12);
+            String seen = sp.getString("duty_dbg", "");
+            label(box, seen.isEmpty() ? L("No duty or online label has been seen in the driver app yet.") : L("Seen in the driver app") + ": " + seen, 12, SUBTLE, "sans-serif", 10);
+        }
         AlertDialog dlg = new AlertDialog.Builder(this).setView(sv).setPositiveButton(L("Close"), null).create();
         dlg.show();
         dlg.getWindow().setBackgroundDrawable(shape(SURFACE, 16, LINE));
@@ -1609,6 +1618,7 @@ public class MainActivity extends Activity {
         I18n.a("Effective hours", "प्रभावी घंटे", "ప్రభావవంతమైన గంటలు");
         I18n.a("Gross hours", "कुल घंटे", "మొత్తం గంటలు");
         I18n.a("now", "अभी", "ఇప్పుడు");
+        I18n.a("Daily hours limit (hours)", "दैनिक घंटे सीमा (घंटे)", "రోజువారీ గంటల పరిమితి (గంటలు)");
         I18n.a("Cost", "खर्च", "ఖర్చు");
         I18n.a("Per km", "प्रति किमी", "కిమీకి");
     }
@@ -2473,6 +2483,7 @@ public class MainActivity extends Activity {
             }
             case 6: {
                 EditText goal = field(c, "Daily earnings goal (₹)", "Shows progress on the home screen. Use 0 to hide.", sp.getString("goal", "0"), num, 0);
+                EditText hcap = field(c, "Daily hours limit (hours)", "Warns on Home when your working hours today reach this. It never stops a ride. Use 0 for no limit.", sp.getString("hours_cap", "4"), num, 16);
                 CheckBox alert = check("Vibrate and beep for Worth it rides", sp.getBoolean("alert", true));
                 CheckBox reject = check("Decline rides rated Low", sp.getBoolean("reject", false));
                 CheckBox flash = check("Flash the screen for each ride", sp.getBoolean("flash", false));
@@ -2484,7 +2495,7 @@ public class MainActivity extends Activity {
                 c.addView(flash, new LinearLayout.LayoutParams(-1, -2));
                 c.addView(reject, new LinearLayout.LayoutParams(-1, -2));
                 label(c, "Taps Reject on Low rides. Off by default; a wrong match would lose you a ride.", 13, SUBTLE, "sans-serif", 0);
-                save[0] = () -> sp.edit().putString("goal", goal.getText().toString()).putBoolean("alert", alert.isChecked())
+                save[0] = () -> sp.edit().putString("goal", goal.getText().toString()).putString("hours_cap", hcap.getText().toString()).putBoolean("alert", alert.isChecked())
                     .putBoolean("reject", reject.isChecked()).putBoolean("flash", flash.isChecked()).putBoolean("vib_verdict", vib.isChecked()).apply();
                 break;
             }

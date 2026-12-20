@@ -4,13 +4,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Work sessions: one "in,out" pair each time auto-accept is switched on and off, kept as "in,out;in,out;..."
+ * Work sessions: one "in,out" pair per stretch on duty, kept as "in,out;in,out;..."
  * (out = 0 while the session is still open). Gross hours = first in to last out of a day, effective hours = the
  * sum of the in-to-out times. Pure Java so it can be tested without a phone.
  */
 public class Sessions {
-    /** Daily limit that triggers the warning. */
-    public static final long CAP = 4L * 3600_000;
+    /** Hours (as typed in Settings) to milliseconds; 0 or less means no limit. */
+    public static long cap(double hours) { return hours > 0 ? Math.round(hours * 3600_000) : 0; }
     static final int MAX = 400; // ponytail: oldest pairs fall off; export if long-term history is ever wanted
 
     /** Day summary. rows are {in, out} clipped to the day, out = now for an open session. */
@@ -18,7 +18,7 @@ public class Sessions {
         public final List<long[]> rows = new ArrayList<>();
         public long gross, effective;
         public boolean open;
-        public boolean overCap() { return effective >= CAP; }
+        public boolean overCap(long capMs) { return capMs > 0 && effective >= capMs; }
     }
 
     static List<long[]> parse(String s) {

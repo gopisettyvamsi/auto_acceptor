@@ -25,13 +25,13 @@ public class SessionsCheck {
         ok(d.effective == 2 * H + 8 * M + 16 * M, "effective " + d.effective);          // 2h08 + 16m
         ok(d.gross == 2 * H + 26 * M, "gross " + d.gross);                                // 9:17 -> 11:43
         ok(d.gross >= d.effective, "gross is never smaller");
-        ok(!d.overCap(), "under the cap");
+        ok(!d.overCap(Sessions.cap(4)), "under the cap");
 
         // an open session counts up to now and trips the cap
         s = Sessions.mark(s, true, at(25, 12, 0));
         d = Sessions.day(s, ds, de, at(25, 14, 0));
         ok(d.open && d.rows.size() == 3, "open row");
-        ok(d.effective == 4 * H + 24 * M && d.overCap(), "4h reached: " + Sessions.dur(d.effective));
+        ok(d.effective == 4 * H + 24 * M && d.overCap(Sessions.cap(4)), "4h reached: " + Sessions.dur(d.effective));
 
         // a session across midnight is split between the two days
         String n = Sessions.mark("", true, at(25, 23, 0));
@@ -44,6 +44,7 @@ public class SessionsCheck {
         ok(Sessions.day("x;1,2,3;a,b;5,9", ds, de, at(25, 12, 0)).rows.isEmpty(), "garbage ignored");
         ok(Sessions.day(null, ds, de, 0).gross == 0, "null");
 
+        ok(!d.overCap(Sessions.cap(0)) && Sessions.cap(0) == 0 && Sessions.cap(-1) == 0 && Sessions.cap(2.5) == 150 * M, "no limit when 0");
         ok(Sessions.dur(125 * M).equals("2h 05m") && Sessions.dur(45 * M).equals("45m") && Sessions.dur(0).equals("0m"), "dur");
     }
 }
