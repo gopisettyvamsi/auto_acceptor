@@ -137,11 +137,38 @@ public class AcceptService extends AccessibilityService {
     final SharedPreferences.OnSharedPreferenceChangeListener prefL = (s, k) -> {
         if ("on".equals(k) || "notif".equals(k) || "lang".equals(k)) refreshNote();
         if ("on".equals(k)) {
+            if (!s.getBoolean("duty_seen", false)) logSession(s, s.getBoolean("on", false)); // the driver app's duty switch wins once seen
             updateBubbleRing();
             if (s.getBoolean("voice", false)) say(s, lang -> I18n.tl(lang, s.getBoolean("on", false) ? "Auto-accept is on" : "Auto-accept is paused"));
         }
         if ("bubble".equals(k) && !s.getBoolean("bubble", true)) removeBubble();
     };
+
+    /** In/out timetable: one pair per stretch of auto-accept being on while the service runs. */
+    static void logSession(SharedPreferences s, boolean on) {
+        String old = s.getString("sess", ""), now = Sessions.mark(old, on, System.currentTimeMillis());
+        if (!now.equals(old)) s.edit().putString("sess", now).apply();
+    }
+
+    /** Once the driver app's own ON DUTY / OFF DUTY switch has been seen, that switch is the attendance clock. */
+    long lastDutyLook;
+    void checkDuty(String pkg) {
+        long t = System.currentTimeMillis();
+        if (t - lastDutyLook < 1500) return; // cheap: at most one look per 1.5 s
+        lastDutyLook = t;
+        AccessibilityNodeInfo r = getRootInActiveWindow();
+        if (r == null || !pkg.contentEquals(r.getPackageName())) return;
+        int duty = -1;
+        List<AccessibilityNodeInfo> hits = r.findAccessibilityNodeInfosByText("duty");
+        if (hits != null) for (AccessibilityNodeInfo n : hits) {
+            int v = n.getText() == null ? -1 : Duty.parse(n.getText().toString());
+            if (v >= 0) duty = v;
+        }
+        if (duty < 0) return;
+        SharedPreferences sp = prefs();
+        if (!sp.getBoolean("duty_seen", false)) sp.edit().putBoolean("duty_seen", true).apply();
+        logSession(sp, duty == 1);
+    }
 
     SharedPreferences prefs() { return getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE); }
     float density() { return getResources().getDisplayMetrics().density; }
@@ -155,6 +182,7 @@ public class AcceptService extends AccessibilityService {
         else registerReceiver(toggleRcv, f);
         prefs().edit().remove("chip_dx").remove("chip_dy").apply(); // older builds saved one drag offset for every chip
         prefs().registerOnSharedPreferenceChangeListener(prefL);
+        if (!prefs().getBoolean("duty_seen", false)) logSession(prefs(), prefs().getBoolean("on", false));
         refreshNote();
         MainActivity.scheduleSummary(this);
     }
@@ -165,6 +193,7 @@ public class AcceptService extends AccessibilityService {
         releaseSpeech();
         try { unregisterReceiver(toggleRcv); } catch (RuntimeException ex) { /* not registered */ }
         prefs().unregisterOnSharedPreferenceChangeListener(prefL);
+        logSession(prefs(), false); // service stopped: the session ends here
         ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(1);
         return super.onUnbind(i);
     }
@@ -205,10 +234,11 @@ public class AcceptService extends AccessibilityService {
             else if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 && !pkg.startsWith("com.android.systemui") && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) removeBubble();
         }
+        if (watched && !pkg.equals(getPackageName())) checkDuty(pkg);
         boolean auto = sp.getBoolean("on", false), showChip = sp.getBoolean("chip", true), reject = sp.getBoolean("reject", false);
         boolean trip = sp.getBoolean("trip", true);
-        if (!auto && !showChip && !reject && !trip) { removeChips(); return; }
-        if (!watched) return;
+        // rides are logged whatever the switches say, so a watched driver app is always read (chips only show if enabled)
+        if (!watched) { if (!auto && !showChip && !reject && !trip) removeChips(); return; }
         if (e.getEventType() == AccessibilityEvent.TYPE_VIEW_CLICKED) { onClick(e, sp, pkg); return; }
         // throttle bursts of events, but always process the final one so the chip never shows a previous order
         if (System.currentTimeMillis() - lastRun < 150) { trailPkg = pkg; h.removeCallbacks(trail); h.postDelayed(trail, 180); return; }
@@ -375,20 +405,28 @@ public class AcceptService extends AccessibilityService {
         Rect r = new Rect();
         src.getBoundsInScreen(r);
         int slack = (int) (40 * density());
+        Card hit = null;
         for (Card c : lastCards) {
             if (c.acceptBounds.isEmpty()) continue;
             Rect a = new Rect(c.acceptBounds);
             a.inset(-slack, -slack);
-            if (a.contains(r.centerX(), r.centerY())) {
-                lastClick = now;
-                if (recentlyAccepted(c.key, now)) return; // already saved
-                acceptedAt.put(c.key, now);
-                if (!pkg.equals(getPackageName())) { MainActivity.addRide(sp, pkg, c); geocodePickup(sp, c.pickupAddr, c.fare); }
-                try { Store.get(this).markAccepted(c.key); } catch (Exception ex) { /* optional */ }
-                if (sp.getBoolean("trip", true)) showTrip(c);
-                return;
+            if (a.contains(r.centerX(), r.centerY())) { hit = c; break; }
+        }
+        if (hit == null) { // the tapped view was a wrapper around the button: take the card whose Accept button is closest
+            int best = Integer.MAX_VALUE;
+            for (Card c : lastCards) {
+                if (c.acceptBounds.isEmpty()) continue;
+                int d = Math.abs(c.acceptBounds.centerY() - r.centerY());
+                if (d < best) { best = d; hit = c; }
             }
         }
+        if (hit == null) return;
+        lastClick = now;
+        if (recentlyAccepted(hit.key, now)) return; // already saved
+        acceptedAt.put(hit.key, now);
+        if (!pkg.equals(getPackageName())) { MainActivity.addRide(sp, pkg, hit); geocodePickup(sp, hit.pickupAddr, hit.fare); }
+        try { Store.get(this).markAccepted(hit.key); } catch (Exception ex) { /* optional */ }
+        if (sp.getBoolean("trip", true)) showTrip(hit);
     }
 
     // =====================================================================
@@ -733,9 +771,9 @@ public class AcceptService extends AccessibilityService {
     void showTrip(Card c) {
         removeTrip();
         SharedPreferences sp = prefs();
-        boolean dk = sp.getBoolean("dark", true);
+        boolean dk = sp.getBoolean("dark", false);
         pBg = dk ? 0xFF151A25 : Color.WHITE; pFg = dk ? 0xFFF5F7FA : 0xFF0B0F19; pSub = dk ? 0xFFD2D8E4 : 0xFF1F2937;
-        pLine = dk ? 0xFF2A3345 : 0xFFE6E8EE; pAcc = dk ? 0xFF5B8CFF : 0xFF1F4FD8;
+        pLine = dk ? 0xFF2A3345 : 0xFFE6E8EE; pAcc = 0xFFFFD22E;
         float d = density();
         DisplayMetrics dm = getResources().getDisplayMetrics();
 
@@ -829,7 +867,7 @@ public class AcceptService extends AccessibilityService {
 
     TextView button(String s, boolean primary) {
         float d = density();
-        TextView t = text(s, 14, primary ? Color.WHITE : pAcc, true);
+        TextView t = text(s, 14, primary ? 0xFF1C1C1C : pFg, true); // black on Rapido yellow
         t.setGravity(Gravity.CENTER);
         GradientDrawable g = new GradientDrawable();
         g.setCornerRadius(12 * d);

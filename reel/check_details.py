@@ -160,7 +160,7 @@ def main():
     ts = texts()
     check("Ride history" in ts, "Back from the details returns to the history list")
     go("Ride details", 2.0, contains=True)           # the row's description starts with these words
-    check("Ride details" in texts() and "ROUTE" in texts(), "tapping a row in History opens the details")
+    check("Ride details" in texts() and "Route" in texts(), "tapping a row in History opens the details")
     shot("d5_details_from_history")
 
     # cancel: the ride stops counting

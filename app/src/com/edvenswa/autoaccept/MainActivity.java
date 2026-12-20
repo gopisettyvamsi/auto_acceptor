@@ -50,24 +50,27 @@ public class MainActivity extends Activity {
     static final String[] LANG_NAMES = {"English", "\u0939\u093F\u0928\u094D\u0926\u0940", "\u0C24\u0C46\u0C32\u0C41\u0C17\u0C41",
         "\u0BA4\u0BAE\u0BBF\u0BB4\u0BCD", "\u0C95\u0CA8\u0CCD\u0CA8\u0CA1", "\u092E\u0930\u093E\u0920\u0940", "\u09AC\u09BE\u0982\u09B2\u09BE"};
 
-    // palette: one accent, neutral greys. Dark by default; applyTheme() swaps the values (light = black, bold text).
-    static int ACCENT, ACCENT_SOFT, BG, SURFACE, LINE, TEXT, SUBTLE, OK, WARN, HERO,
+    // palette: Rapido yellow with black text on clean white surfaces. ACCENT is for fills (yellow, always with dark text on top);
+    // ACCENT_FG is for icons and text drawn on white (dark in light mode, yellow in dark mode). Light by default.
+    static int ACCENT, ACCENT_FG, ACCENT_SOFT, BG, SURFACE, LINE, TEXT, SUBTLE, OK, WARN, HERO,
             INPUT_LINE, OK_SOFT, WARN_SOFT, BAR, THUMB_OFF, TRACK_OFF;
-    static final int ON_HERO = 0xB3FFFFFF;
-    static boolean dark = true;
+    static final int ON_YELLOW = 0xFF1C1C1C;   // text on any yellow fill
+    static final int R_CARD = 12, R_CONTROL = 12; // the only two corner radii (dp): surfaces and controls
+    static boolean dark = false;
 
     static void applyTheme(SharedPreferences sp) {
-        dark = sp.getBoolean("dark", true);
+        dark = sp.getBoolean("dark", false);
+        ACCENT = 0xFFFFD22E; HERO = ACCENT;
         if (dark) {
-            ACCENT = 0xFF6B93FF; ACCENT_SOFT = 0xFF182446; BG = 0xFF080C16; SURFACE = 0xFF111827; LINE = 0xFF222D45;
-            TEXT = 0xFFF3F6FC; SUBTLE = 0xFFD2D8E4; OK = 0xFF3DD68C; WARN = 0xFFFF6B63; HERO = 0xFF152036;
-            INPUT_LINE = 0xFF34415F; OK_SOFT = 0xFF173A2A; WARN_SOFT = 0xFF45201E; BAR = 0xFF2C3A5E;
-            THUMB_OFF = 0xFFAEB7C8; TRACK_OFF = 0xFF3A4560;
+            ACCENT_FG = 0xFFFFD22E; ACCENT_SOFT = 0xFF3A3210; BG = 0xFF121212; SURFACE = 0xFF1E1E1E; LINE = 0xFF2E2E2E;
+            TEXT = 0xFFF5F5F5; SUBTLE = 0xFFD0D0D0; OK = 0xFF3DD68C; WARN = 0xFFFF6B63;
+            INPUT_LINE = 0xFF4A4A4A; OK_SOFT = 0xFF173A2A; WARN_SOFT = 0xFF45201E; BAR = 0xFF5C4F14;
+            THUMB_OFF = 0xFFAEB7C8; TRACK_OFF = 0xFF444444;
         } else {
-            ACCENT = 0xFF2345C9; ACCENT_SOFT = 0xFFE8EEFF; BG = 0xFFF2F4F9; SURFACE = Color.WHITE; LINE = 0xFFE3E7EF;
-            TEXT = 0xFF0B0F19; SUBTLE = 0xFF1F2937; OK = 0xFF1E8E4E; WARN = 0xFFB3261E; HERO = 0xFF0F1B3D;
-            INPUT_LINE = 0xFFC4C9D2; OK_SOFT = 0xFFE3F4EA; WARN_SOFT = 0xFFFCE8E6; BAR = 0xFFC7D2F5;
-            THUMB_OFF = 0xFFF2F4F7; TRACK_OFF = 0xFFD0D5DD;
+            ACCENT_FG = 0xFF1C1C1C; ACCENT_SOFT = 0xFFFFF4C2; BG = 0xFFFAFAFA; SURFACE = Color.WHITE; LINE = 0xFFEDEDED;
+            TEXT = 0xFF1C1C1C; SUBTLE = 0xFF4A4A4A; OK = 0xFF1E8E4E; WARN = 0xFFB3261E;
+            INPUT_LINE = 0xFFCFCFCF; OK_SOFT = 0xFFE3F4EA; WARN_SOFT = 0xFFFCE8E6; BAR = 0xFFFFE680;
+            THUMB_OFF = Color.WHITE; TRACK_OFF = 0xFFCFCFCF;
         }
         if (sp.getBoolean("hc", false)) { // high contrast: secondary text as strong as the main text, stronger outlines
             SUBTLE = TEXT; LINE = dark ? 0xFF8A94A8 : 0xFF4B5563; INPUT_LINE = dark ? 0xFFAEB7C8 : 0xFF1F2937;
@@ -337,19 +340,8 @@ public class MainActivity extends Activity {
         return g;
     }
 
-    /** Deep-navy to blue sweep for the big earnings cards. */
-    GradientDrawable heroShape() {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{HERO, dark ? 0xFF22408F : 0xFF2347B8});
-        g.setCornerRadius(dp(24));
-        return g;
-    }
-
-    /** Primary buttons keep a fixed blue so white text stays readable in both themes. */
-    GradientDrawable primaryShape() {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xFF3D6BFF, 0xFF2A4FD6});
-        g.setCornerRadius(dp(14));
-        return g;
-    }
+    /** Primary buttons: flat brand yellow with dark text, readable in both themes. */
+    GradientDrawable primaryShape() { return shape(ACCENT, R_CONTROL, 0); }
 
     TextView tv(String s, int size, int color, String family) {
         TextView t = new TextView(this);
@@ -383,7 +375,7 @@ public class MainActivity extends Activity {
 
     FrameLayout badge(int res, int bg, int fg, int size, int stroke) {
         FrameLayout f = new FrameLayout(this);
-        f.setBackground(shape(bg, size / 2, stroke));
+        f.setBackground(shape(bg, size <= 32 ? 8 : R_CONTROL, stroke)); // flat rounded square
         ImageView i = new ImageView(this);
         i.setImageResource(res); i.setColorFilter(fg);
         i.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -394,9 +386,8 @@ public class MainActivity extends Activity {
 
     LinearLayout card(ViewGroup root, int top) {
         LinearLayout c = col();
-        c.setPadding(dp(16), dp(16), dp(16), dp(16));
-        c.setBackground(shape(SURFACE, 18, LINE));
-        if (!dark) c.setElevation(dp(2)); // dark theme relies on the outline; light gets a soft lift
+        c.setPadding(dp(14), dp(12), dp(14), dp(12));
+        c.setBackground(shape(SURFACE, R_CARD, LINE)); // flat white surface, hairline border, no shadow
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(top);
         root.addView(c, lp);
@@ -408,32 +399,28 @@ public class MainActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(BG);
         LinearLayout root = col();
-        root.setPadding(dp(16), dp(20), dp(16), dp(24));
+        root.setPadding(dp(16), dp(16), dp(16), dp(20));
         sv.addView(root);
         content.addView(sv, new FrameLayout.LayoutParams(-1, -1));
         sv.setAlpha(0f); sv.setTranslationY(dp(10)); sv.animate().alpha(1f).translationY(0f).setDuration(180).start();
         return root;
     }
 
-    /** Small caps heading with an optional action link on the right. */
+    /** Section title with an optional plain text action on the right (48dp tall touch target). */
     void section(LinearLayout root, String title, String action, Runnable onAction) {
         LinearLayout r = row();
-        View bar = new View(this);
-        bar.setBackground(shape(ACCENT, 2, 0));
-        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(dp(3), dp(13));
-        bl.rightMargin = dp(8);
-        r.addView(bar, bl);
-        TextView t = tv(title, 12, SUBTLE, "sans-serif-medium");
-        t.setText(t.getText().toString().toUpperCase());
-        t.setLetterSpacing(0.08f);
-        r.addView(t, weight());
+        r.addView(tv(title, 16, TEXT, "sans-serif-medium"), weight());
         if (action != null) {
-            TextView a = tv(action, 14, ACCENT, "sans-serif-medium");
+            TextView a = tv(action, 14, ACCENT_FG, "sans-serif-medium");
+            a.setPaintFlags(a.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+            a.setGravity(Gravity.CENTER_VERTICAL);
+            a.setMinHeight(dp(48));
+            a.setMinWidth(dp(48));
             a.setOnClickListener(v -> onAction.run());
             r.addView(a);
         }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(24); lp.bottomMargin = dp(8);
+        lp.topMargin = dp(12); lp.bottomMargin = dp(2);
         root.addView(r, lp);
     }
 
@@ -463,7 +450,7 @@ public class MainActivity extends Activity {
     CheckBox check(String text, boolean checked) {
         CheckBox c = new CheckBox(this);
         c.setText(L(text)); c.setChecked(checked); c.setTextSize(16 * scale()); c.setTextColor(TEXT);
-        c.setButtonTintList(ColorStateList.valueOf(ACCENT));
+        c.setButtonTintList(ColorStateList.valueOf(ACCENT_FG));
         c.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         return c;
     }
@@ -476,7 +463,7 @@ public class MainActivity extends Activity {
         e.setInputType(type); e.setText(val); e.setSingleLine(true);
         e.setTextColor(TEXT); e.setTextSize(16 * scale());
         e.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        e.setBackground(shape(dark ? BG : 0xFFF8F9FC, 12, INPUT_LINE));
+        e.setBackground(shape(dark ? BG : 0xFFF6F6F6, R_CONTROL, INPUT_LINE));
         e.setPadding(dp(12), 0, dp(12), 0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(Math.round(48 * scale() * taps())));
         lp.topMargin = dp(8);
@@ -489,11 +476,11 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(L(s)); b.setAllCaps(false); b.setTextSize(15 * scale());
         b.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        b.setTextColor(primary ? Color.WHITE : ACCENT);
-        android.graphics.drawable.Drawable face = primary ? primaryShape() : shape(SURFACE, 14, ACCENT);
-        b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(primary ? 0x44FFFFFF : (ACCENT & 0x00FFFFFF) | 0x33000000), face, shape(Color.WHITE, 14, 0)));
+        b.setTextColor(primary ? ON_YELLOW : ACCENT_FG);
+        android.graphics.drawable.Drawable face = primary ? primaryShape() : shape(SURFACE, R_CONTROL, INPUT_LINE);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x22000000), face, shape(Color.WHITE, R_CONTROL, 0)));
         b.setStateListAnimator(null);
-        b.setElevation(dp(primary ? 4 : 0));
+        b.setElevation(0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(Math.round(50 * scale() * taps())));
         lp.topMargin = dp(top);
         p.addView(b, lp);
@@ -508,8 +495,8 @@ public class MainActivity extends Activity {
         Runnable paint = () -> {
             for (int i = 0; i < o.length; i++) {
                 boolean s = i == cur[0];
-                o[i].setBackground(shape(s ? ACCENT : SURFACE, 12, s ? 0 : INPUT_LINE));
-                o[i].setTextColor(s ? Color.WHITE : TEXT);
+                o[i].setBackground(shape(s ? ACCENT : SURFACE, R_CONTROL, s ? 0 : INPUT_LINE));
+                o[i].setTextColor(s ? ON_YELLOW : TEXT);
                 o[i].setContentDescription(L(names[i]) + (s ? ", " + L("selected") : ""));
             }
         };
@@ -562,7 +549,7 @@ public class MainActivity extends Activity {
             LinearLayout e = col();
             e.setGravity(Gravity.CENTER_HORIZONTAL);
             e.setPadding(0, dp(12), 0, dp(12));
-            e.addView(badge(R.drawable.ic_history, ACCENT_SOFT, ACCENT, 56, 0));
+            e.addView(badge(R.drawable.ic_history, ACCENT_SOFT, ACCENT_FG, 56, 0));
             label(e, "No rides accepted yet", 16, TEXT, "sans-serif-medium", 12).setGravity(Gravity.CENTER);
             label(e, "Accepted rides appear here with your earnings and a worth-it rating.", 13, SUBTLE, "sans-serif", 4).setGravity(Gravity.CENTER);
             box.addView(e);
@@ -575,12 +562,12 @@ public class MainActivity extends Activity {
             double pk = x.perKm(), fuel = costPerKm(sp, x.type) * x.km(), keep = x.fare - fuel;
             LinearLayout r = row();
             if (i > 0) ((LinearLayout.LayoutParams) (r.getLayoutParams() == null ? new LinearLayout.LayoutParams(-1, -2) : r.getLayoutParams())).topMargin = dp(12);
-            r.addView(badge(vehicleIcon(x.type), ACCENT_SOFT, ACCENT, 44, 0));
+            r.addView(badge(vehicleIcon(x.type), ACCENT_SOFT, ACCENT_FG, 44, 0));
             LinearLayout c = col();
             c.setPadding(dp(12), 0, dp(8), 0);
             String money = "₹" + Math.round(x.fare);
             label(c, Double.isNaN(pk) ? money : money + "  ·  ₹" + String.format(Locale.US, "%.2f", pk) + "/km", 16, TEXT, "sans-serif-medium", 0);
-            label(c, x.app + "  ·  " + L(x.type) + "  ·  " + f.format(new Date(x.t)) + (x.ongoing() || x.cancelled() ? "  ·  " + L(x.state()) : ""), 13, x.ongoing() ? ACCENT : x.cancelled() ? WARN : SUBTLE, "sans-serif", 2);
+            label(c, x.app + "  ·  " + L(x.type) + "  ·  " + f.format(new Date(x.t)) + (x.ongoing() || x.cancelled() ? "  ·  " + L(x.state()) : ""), 13, x.ongoing() ? ACCENT_FG : x.cancelled() ? WARN : SUBTLE, "sans-serif", 2);
             if (!Double.isNaN(pk)) label(c, fmtDist(sp, x.km()) + "  ·  " + L("fuel") + " ₹" + Math.round(fuel)
                 + "  ·  " + L("you keep") + " ₹" + Math.round(keep), 13, SUBTLE, "sans-serif", 0);
             r.addView(c, weight());
@@ -630,7 +617,7 @@ public class MainActivity extends Activity {
         int best = 0;
         for (int i = 1; i < 7; i++) if (v[i] > v[best]) best = i;
 
-        LinearLayout c = card(root, 16);
+        LinearLayout c = card(root, 12);
         label(c, "Last 7 days", 14, TEXT, "sans-serif-medium", 0);
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, dp(150));
         cl.topMargin = dp(8);
@@ -684,9 +671,9 @@ public class MainActivity extends Activity {
 
     void money() {
         LinearLayout root = newPage();
-        label(root, "Money", 24, TEXT, "sans-serif-medium", 0);
-        label(root, "Earnings, expenses and profit.", 14, SUBTLE, "sans-serif", 4);
-        segmented(root, new String[]{"Today", "7 days", "This month"}, period, 16, i -> { period = i; money(); });
+        label(root, "Earnings", 22, TEXT, "sans-serif-medium", 0);
+        label(root, "Earnings, expenses and profit.", 13, SUBTLE, "sans-serif", 2);
+        segmented(root, new String[]{"Today", "7 days", "This month"}, period, 12, i -> { period = i; money(); });
 
         long day = 24L * 3600 * 1000, start; int days;
         if (period == 0) { start = midnight(); days = 1; }
@@ -723,15 +710,10 @@ public class MainActivity extends Activity {
         double earn = rideEarn + income, costs = fuel + expenses + fixed, net = earn - costs;
 
         // hero: net profit or loss
-        LinearLayout hero = col();
-        hero.setPadding(dp(20), dp(18), dp(20), dp(18));
-        hero.setBackground(heroShape()); hero.setElevation(dp(6));
-        hero.addView(tv(net >= 0 ? "Net profit" : "Net loss", 14, ON_HERO, "sans-serif"));
-        label(hero, signed(net), 36, net >= 0 ? 0xFF4ADE80 : 0xFFF87171, "sans-serif-medium", 4);
-        label(hero, L("Earnings") + " ₹" + Math.round(earn) + "  −  " + L("costs") + " ₹" + Math.round(costs), 13, ON_HERO, "sans-serif", 0);
-        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(-1, -2);
-        hl.topMargin = dp(16);
-        root.addView(hero, hl);
+        LinearLayout hero = card(root, 12);
+        hero.addView(tv(net >= 0 ? "Net profit" : "Net loss", 14, SUBTLE, "sans-serif"));
+        label(hero, signed(net), 32, net >= 0 ? OK : WARN, "sans-serif-medium", 2);
+        label(hero, L("Earnings") + " ₹" + Math.round(earn) + "  −  " + L("costs") + " ₹" + Math.round(costs), 13, SUBTLE, "sans-serif", 0);
 
         section(root, "Breakdown", null, null);
         LinearLayout b = card(root, 0);
@@ -832,8 +814,8 @@ public class MainActivity extends Activity {
         bottom.setVisibility(View.VISIBLE);
         for (int i = 0; i < nav.getChildCount(); i++) {
             LinearLayout item = (LinearLayout) nav.getChildAt(i);
-            int c = i == t ? ACCENT : SUBTLE;
-            item.setBackground(i == t ? shape(ACCENT_SOFT, 16, 0) : null);
+            int c = i == t ? ON_YELLOW : SUBTLE;
+            item.setBackground(i == t ? shape(ACCENT, R_CONTROL, 0) : null);
             ((ImageView) item.getChildAt(0)).setColorFilter(c);
             ((TextView) item.getChildAt(1)).setTextColor(c);
         }
@@ -879,7 +861,7 @@ public class MainActivity extends Activity {
         g.setStroke(dp(selected ? 2 : 1), selected ? ACCENT : LINE);
         c.setBackground(g);
         if (icon != 0) { // vehicle cards carry their own icon
-            FrameLayout ib = badge(icon, selected ? SURFACE : ACCENT_SOFT, ACCENT, 44, 0);
+            FrameLayout ib = badge(icon, selected ? SURFACE : ACCENT_SOFT, ACCENT_FG, 44, 0);
             ((LinearLayout.LayoutParams) ib.getLayoutParams()).rightMargin = dp(14);
             c.addView(ib);
         }
@@ -889,7 +871,7 @@ public class MainActivity extends Activity {
         c.addView(t, weight());
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.ic_check_circle);
-        mark.setColorFilter(selected ? ACCENT : LINE);
+        mark.setColorFilter(selected ? ACCENT_FG : LINE);
         c.addView(mark, new LinearLayout.LayoutParams(dp(26), dp(26)));
         c.setOnClickListener(v -> onTap.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -899,7 +881,7 @@ public class MainActivity extends Activity {
 
     void numbered(LinearLayout parent, int n, String text, int top) {
         LinearLayout r = row();
-        TextView num = tv(String.valueOf(n), 14, ACCENT, "sans-serif-medium");
+        TextView num = tv(String.valueOf(n), 14, ACCENT_FG, "sans-serif-medium");
         num.setGravity(Gravity.CENTER);
         num.setBackground(shape(ACCENT_SOFT, 14, 0));
         r.addView(num, new LinearLayout.LayoutParams(dp(28), dp(28)));
@@ -1029,7 +1011,7 @@ public class MainActivity extends Activity {
         foot.setPadding(dp(20), dp(12), dp(20), dp(12));
         button(foot, cta, true, 0).setOnClickListener(v -> next[0].run());
         if (step > 0) {
-            TextView back = tv("Back", 15, ACCENT, "sans-serif-medium");
+            TextView back = tv("Back", 15, ACCENT_FG, "sans-serif-medium");
             back.setGravity(Gravity.CENTER);
             back.setPadding(0, dp(12), 0, dp(4));
             back.setOnClickListener(v -> { step--; onboard(); });
@@ -1053,7 +1035,7 @@ public class MainActivity extends Activity {
         boolean svc = AcceptService.connected;
         boolean batt = ((PowerManager) getSystemService(POWER_SERVICE)).isIgnoringBatteryOptimizations(getPackageName());
         boolean app = driverAppInstalled();
-        LinearLayout c = card(p, 16);
+        LinearLayout c = card(p, 12);
         if (Health.needsAttention(sp.getString("h_recent", ""))) { // the driver app may have changed its screen: cards are arriving without distances
             LinearLayout w = row();
             w.addView(badge(R.drawable.ic_error, WARN_SOFT, WARN, 36, 0));
@@ -1129,8 +1111,8 @@ public class MainActivity extends Activity {
     void ruleRow(LinearLayout card, int icon, String name, String value, int page, boolean first) {
         if (!first) divider(card, 12);
         LinearLayout r = row();
-        r.setPadding(0, dp(first ? 0 : 12), 0, 0);
-        r.addView(badge(icon, ACCENT_SOFT, ACCENT, 36, 0));
+        r.setPadding(0, dp(first ? 0 : 12), 0, 0); r.setMinimumHeight(dp(48));
+        r.addView(badge(icon, ACCENT_SOFT, ACCENT_FG, 36, 0));
         LinearLayout t = col();
         t.setPadding(dp(12), 0, dp(8), 0);
         label(t, name, 14, TEXT, "sans-serif-medium", 0);
@@ -1147,8 +1129,8 @@ public class MainActivity extends Activity {
 
     /** Only shown when something stops Vamsify from working; each line fixes itself when tapped. */
     void issuesBanner(LinearLayout p, boolean svc, boolean batt, boolean app) {
-        LinearLayout c = card(p, 16);
-        c.setBackground(shape(WARN_SOFT, 16, WARN));
+        LinearLayout c = card(p, 12);
+        c.setBackground(shape(WARN_SOFT, R_CARD, WARN));
         LinearLayout h1 = row();
         h1.addView(badge(R.drawable.ic_error, SURFACE, WARN, 36, 0));
         TextView title = tv("Needs attention", 16, TEXT, "sans-serif-medium");
@@ -1177,13 +1159,13 @@ public class MainActivity extends Activity {
     void tile(LinearLayout row, int icon, String name, Runnable onTap, boolean first) {
         LinearLayout t = col();
         t.setGravity(Gravity.CENTER_HORIZONTAL);
-        t.setPadding(dp(8), dp(14), dp(8), dp(12));
-        t.setBackground(shape(SURFACE, 14, LINE));
-        t.addView(badge(icon, ACCENT_SOFT, ACCENT, 40, 0));
+        t.setPadding(dp(8), dp(10), dp(8), dp(10));
+        t.setBackground(shape(SURFACE, R_CARD, LINE));
+        t.addView(badge(icon, ACCENT_SOFT, ACCENT_FG, 36, 0));
         label(t, name, 12, TEXT, "sans-serif-medium", 8).setGravity(Gravity.CENTER);
         t.setOnClickListener(v -> onTap.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-        if (!first) lp.leftMargin = dp(10);
+        if (!first) lp.leftMargin = dp(8);
         row.addView(t, lp);
     }
 
@@ -1202,10 +1184,10 @@ public class MainActivity extends Activity {
         try (java.io.InputStream in = getAssets().open("logo.png")) {
             logo.setImageBitmap(android.graphics.BitmapFactory.decodeStream(in));
         } catch (java.io.IOException ex) { /* header just shows the name */ }
-        head.addView(logo, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        head.addView(logo, new LinearLayout.LayoutParams(dp(36), dp(36)));
         LinearLayout names = col();
         names.setPadding(dp(12), 0, 0, 0);
-        TextView name = label(names, "Vamsify", 20, TEXT, "sans-serif-medium", 0);
+        TextView name = label(names, "Vamsify", 18, TEXT, "sans-serif-medium", 0);
         LinearLayout stat = row();
         View sdot = new View(this);
         sdot.setBackground(shape(ready ? OK : WARN, 4, 0));
@@ -1215,7 +1197,7 @@ public class MainActivity extends Activity {
         stat.addView(stxt);
         names.addView(stat);
         head.addView(names, weight());
-        FrameLayout helpBtn = badge(R.drawable.ic_help, SURFACE, TEXT, 44, LINE);
+        FrameLayout helpBtn = badge(R.drawable.ic_help, SURFACE, TEXT, 48, LINE);
         helpBtn.setContentDescription(L("Help & guide"));
         helpBtn.setOnClickListener(v -> { settingsPage = 11; show(3); });
         head.addView(helpBtn);
@@ -1229,70 +1211,64 @@ public class MainActivity extends Activity {
         });
 
         // ---- today's numbers
-        double fare = 0, km = 0, keepSum = 0; int cnt = 0, worth = 0;
+        double fare = 0, km = 0, keepSum = 0; int cnt = 0;
         for (Ride x : parseRides(sp)) {
             if (x.t < midnight()) continue;
             cnt++; fare += x.fare; km += x.km();
             keepSum += x.fare - costPerKm(sp, x.type) * x.km();
-            if (!Double.isNaN(x.perKm()) && verdict(x.perKm(), targetFor(sp, x.type)) == 2) worth++;
         }
 
-        // ---- earnings card, with the daily goal built in
-        LinearLayout hero = col();
-        hero.setPadding(dp(20), dp(18), dp(20), dp(18));
-        hero.setBackground(heroShape()); hero.setElevation(dp(6));
+        // ---- earnings summary: gross, net, cost, distance and earnings per km, with the daily goal built in
+        LinearLayout hero = card(root, 12);
         LinearLayout top = row();
-        top.addView(tv("Today's earnings", 14, ON_HERO, "sans-serif"), weight());
-        TextView date = tv(new SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(new Date()), 12, ON_HERO, "sans-serif");
+        top.addView(tv("Today's earnings", 14, SUBTLE, "sans-serif"), weight());
+        TextView date = tv(new SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(new Date()), 12, SUBTLE, "sans-serif");
         top.addView(date);
         hero.addView(top);
-        label(hero, "₹" + Math.round(fare), 38, Color.WHITE, "sans-serif-medium", 6);
-        label(hero, cnt + " " + L(cnt == 1 ? "ride" : "rides") + " " + L("accepted today"), 13, ON_HERO, "sans-serif", 0);
+        label(hero, "₹" + Math.round(fare), 32, TEXT, "sans-serif-medium", 2);
+        label(hero, cnt + " " + L(cnt == 1 ? "ride" : "rides") + " " + L("accepted today"), 13, SUBTLE, "sans-serif", 0);
         double goal = pref(sp, "goal", 0);
         if (goal > 0) {
             LinearLayout gr = row();
-            gr.addView(tv("Daily goal", 12, ON_HERO, "sans-serif-medium"), weight());
+            gr.addView(tv("Daily goal", 12, SUBTLE, "sans-serif-medium"), weight());
             gr.addView(tv(fare >= goal ? L("Goal reached") : "₹" + Math.round(goal - fare) + " " + L("to go"), 12,
-                fare >= goal ? 0xFF4ADE80 : Color.WHITE, "sans-serif-medium"));
+                fare >= goal ? OK : TEXT, "sans-serif-medium"));
             LinearLayout.LayoutParams grl = new LinearLayout.LayoutParams(-1, -2);
-            grl.topMargin = dp(14);
+            grl.topMargin = dp(10);
             hero.addView(gr, grl);
             LinearLayout track = new LinearLayout(this);
             track.setWeightSum(1f);
-            track.setBackground(shape(0x33FFFFFF, 4, 0));
+            track.setBackground(shape(LINE, 3, 0));
             View bar = new View(this);
-            bar.setBackground(shape(fare >= goal ? 0xFF4ADE80 : ACCENT, 4, 0));
+            bar.setBackground(shape(fare >= goal ? OK : ACCENT, 3, 0));
             track.addView(bar, new LinearLayout.LayoutParams(0, -1, (float) Math.min(1, fare / goal)));
             LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, dp(6));
             tl.topMargin = dp(6);
             hero.addView(track, tl);
         }
-        divider(hero, 16);
-        ((LinearLayout.LayoutParams) hero.getChildAt(hero.getChildCount() - 1).getLayoutParams()).bottomMargin = dp(14);
-        hero.getChildAt(hero.getChildCount() - 1).setBackgroundColor(0x26FFFFFF);
+        divider(hero, 12);
+        ((LinearLayout.LayoutParams) hero.getChildAt(hero.getChildCount() - 1).getLayoutParams()).bottomMargin = dp(10);
         LinearLayout stats = row();
         String[][] st = {
-            {km > 0 ? fmtDist(sp, km) : "–", "Total km"},
             {"₹" + Math.round(keepSum), "You keep"},
-            {cnt > 0 ? worth + "/" + cnt : "–", "Worth it"}};
+            {"₹" + Math.round(fare - keepSum), "Cost"},
+            {km > 0 ? fmtDist(sp, km) : "–", "Total km"},
+            {km > 0 ? "₹" + n(Math.rint(fare / km * 10) / 10) : "–", "Per km"}};
         for (String[] s : st) {
             LinearLayout c = col();
-            label(c, s[0], 18, Color.WHITE, "sans-serif-medium", 0);
-            label(c, s[1], 12, ON_HERO, "sans-serif", 0);
+            label(c, s[0], 16, TEXT, "sans-serif-medium", 0);
+            label(c, s[1], 12, SUBTLE, "sans-serif", 0);
             stats.addView(c, weight());
         }
         hero.addView(stats);
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
-        hlp.topMargin = dp(18);
-        root.addView(hero, hlp);
         ongoingCard(root);
 
         LinearLayout controls = col(), info = col();
 
         // ---- the main control: auto-accept, and the earnings chip under it
-        LinearLayout cc = card(controls, 16);
+        LinearLayout cc = card(controls, 12);
         LinearLayout r1 = row();
-        r1.addView(badge(R.drawable.ic_bolt, auto ? OK_SOFT : ACCENT_SOFT, auto ? OK : ACCENT, 48, 0));
+        r1.addView(badge(R.drawable.ic_bolt, auto ? OK_SOFT : ACCENT_SOFT, auto ? OK : ACCENT_FG, 40, 0));
         LinearLayout t1 = col();
         t1.setPadding(dp(14), 0, dp(8), 0);
         label(t1, auto ? "Auto-accept is on" : "Auto-accept is paused", 17, TEXT, "sans-serif-medium", 0);
@@ -1306,7 +1282,7 @@ public class MainActivity extends Activity {
         divider(cc, 14);
         ((LinearLayout.LayoutParams) cc.getChildAt(cc.getChildCount() - 1).getLayoutParams()).bottomMargin = dp(14);
         LinearLayout r2 = row();
-        r2.addView(badge(R.drawable.ic_trending_up, ACCENT_SOFT, ACCENT, 40, 0));
+        r2.addView(badge(R.drawable.ic_trending_up, ACCENT_SOFT, ACCENT_FG, 40, 0));
         LinearLayout t2 = col();
         t2.setPadding(dp(14), 0, dp(8), 0);
         label(t2, "Earnings chip", 15, TEXT, "sans-serif-medium", 0);
@@ -1329,9 +1305,10 @@ public class MainActivity extends Activity {
         tile(tiles, R.drawable.ic_tune, "Filters", () -> { settingsPage = 0; show(3); }, false);
         tile(tiles, R.drawable.ic_palette, "Chip style", () -> { settingsPage = 9; show(3); }, false);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
-        tlp.topMargin = dp(16);
+        tlp.topMargin = dp(12);
         controls.addView(tiles, tlp);
 
+        hours(info); // attendance first: easy to find
         engagement(info); // below the controls, so the auto-accept switch stays on the first screen
 
         // ---- the rules in force, so nothing is hidden in a menu
@@ -1399,13 +1376,13 @@ public class MainActivity extends Activity {
         // summary: fare, who, state, rating
         LinearLayout top = card(root, 16);
         LinearLayout t1 = row();
-        t1.addView(badge(vehicleIcon(x.type), ACCENT_SOFT, ACCENT, 52, 0));
+        t1.addView(badge(vehicleIcon(x.type), ACCENT_SOFT, ACCENT_FG, 52, 0));
         LinearLayout t2 = col();
         t2.setPadding(dp(14), 0, dp(8), 0);
         label(t2, "\u20b9" + Math.round(x.fare), 30, TEXT, "sans-serif-medium", 0);
         label(t2, x.app + "  \u00b7  " + L(x.type), 13, SUBTLE, "sans-serif", 0);
         t1.addView(t2, weight());
-        int fg = x.cancelled() ? WARN : x.ongoing() ? ACCENT : OK, bg = x.cancelled() ? WARN_SOFT : x.ongoing() ? ACCENT_SOFT : OK_SOFT;
+        int fg = x.cancelled() ? WARN : x.ongoing() ? ACCENT_FG : OK, bg = x.cancelled() ? WARN_SOFT : x.ongoing() ? ACCENT_SOFT : OK_SOFT;
         TextView pill = tv(x.state(), 12, fg, "sans-serif-medium");
         pill.setPadding(dp(12), dp(5), dp(12), dp(5));
         pill.setBackground(shape(bg, 14, 0));
@@ -1487,7 +1464,7 @@ public class MainActivity extends Activity {
         if (!fresh.isEmpty()) {
             final Engage.Badge nb = fresh.get(0);
             LinearLayout cc = card(root, 16);
-            cc.setBackground(shape(OK_SOFT, 18, OK));
+            cc.setBackground(shape(OK_SOFT, R_CARD, OK));
             LinearLayout r = row();
             r.addView(badge(R.drawable.ic_check_circle, SURFACE, OK, 46, 0));
             LinearLayout t = col();
@@ -1511,7 +1488,7 @@ public class MainActivity extends Activity {
         LinearLayout stats = row();
         // streak
         LinearLayout a = col();
-        label(a, s.streak + " " + L(s.streak == 1 ? "day" : "days"), 20, s.streak > 0 ? ACCENT : SUBTLE, "sans-serif-medium", 0);
+        label(a, s.streak + " " + L(s.streak == 1 ? "day" : "days"), 20, s.streak > 0 ? ACCENT_FG : SUBTLE, "sans-serif-medium", 0);
         label(a, s.bestStreak > s.streak ? F("Streak (best %s)", String.valueOf(s.bestStreak)) : L("Streak"), 12, SUBTLE, "sans-serif", 0);
         stats.addView(a, weight());
         // this week against last
@@ -1553,6 +1530,89 @@ public class MainActivity extends Activity {
         c.setContentDescription(L("Your progress") + ": " + s.streak + " " + L("days") + ", ₹" + Math.round(s.thisWeek) + " " + L("This week"));
     }
 
+    // ---------- hours: in/out timetable with gross and effective time ----------
+    long[] dayBounds(int back) {
+        Calendar c = Calendar.getInstance();
+        c.set(Calendar.HOUR_OF_DAY, 0); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0);
+        c.add(Calendar.DAY_OF_YEAR, -back);
+        long s = c.getTimeInMillis();
+        c.add(Calendar.DAY_OF_YEAR, 1);
+        return new long[]{s, c.getTimeInMillis()};
+    }
+
+    void hours(LinearLayout root) {
+        long now = System.currentTimeMillis();
+        long[] b = dayBounds(0);
+        Sessions.Day d = Sessions.day(sp.getString("sess", ""), b[0], b[1], now);
+        section(root, "Today's hours", "Timetable", this::timetable);
+        LinearLayout c = card(root, 0);
+        LinearLayout r = row();
+        LinearLayout e = col();
+        label(e, Sessions.dur(d.effective), 20, d.overCap() ? WARN : TEXT, "sans-serif-medium", 0);
+        label(e, L("Effective hours"), 12, SUBTLE, "sans-serif", 0);
+        r.addView(e, weight());
+        LinearLayout g = col();
+        label(g, Sessions.dur(d.gross), 20, TEXT, "sans-serif-medium", 0);
+        label(g, L("Gross hours"), 12, SUBTLE, "sans-serif", 0);
+        r.addView(g, weight());
+        c.addView(r);
+        LinearLayout track = new LinearLayout(this);
+        track.setWeightSum(1f);
+        track.setBackground(shape(LINE, 4, 0));
+        View bar = new View(this);
+        bar.setBackground(shape(d.overCap() ? WARN : ACCENT, 4, 0));
+        track.addView(bar, new LinearLayout.LayoutParams(0, -1, (float) Math.max(0.03, Math.min(1.0, d.effective / (double) Sessions.CAP))));
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, dp(6));
+        tl.topMargin = dp(12);
+        c.addView(track, tl);
+        label(c, d.overCap() ? L("You have reached 4 hours today. Take a break.") : F("Daily limit: %s of 4h", Sessions.dur(d.effective)), 12,
+            d.overCap() ? WARN : SUBTLE, "sans-serif", 6);
+        c.setContentDescription(L("Today's hours") + ": " + L("Effective hours") + " " + Sessions.dur(d.effective) + ", " + L("Gross hours") + " " + Sessions.dur(d.gross));
+    }
+
+    void timetable() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = col();
+        box.setPadding(dp(20), dp(18), dp(20), dp(8));
+        sv.addView(box);
+        label(box, "Timetable", 20, TEXT, "sans-serif-medium", 0);
+        SimpleDateFormat tf = new SimpleDateFormat("h:mm:ss a", Locale.getDefault()), df = new SimpleDateFormat("EEE d MMM", Locale.getDefault());
+        long now = System.currentTimeMillis();
+        String s = sp.getString("sess", "");
+        boolean any = false;
+        for (int back = 0; back < 7; back++) {
+            long[] b = dayBounds(back);
+            Sessions.Day d = Sessions.day(s, b[0], b[1], now);
+            if (d.rows.isEmpty()) continue;
+            any = true;
+            label(box, df.format(new Date(b[0])), 14, TEXT, "sans-serif-medium", 18);
+            for (long[] x : d.rows) {
+                LinearLayout r = row();
+                r.addView(tv("\u2199  " + tf.format(new Date(x[0])), 14, OK, "sans-serif-medium"), weight());
+                r.addView(tv("\u2197  " + (d.open && x == d.rows.get(d.rows.size() - 1) && x[1] >= now - 1000 ? L("now") : tf.format(new Date(x[1]))), 14, WARN, "sans-serif-medium"), weight());
+                LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
+                rl.topMargin = dp(8);
+                box.addView(r, rl);
+            }
+            label(box, L("Effective hours") + " " + Sessions.dur(d.effective) + "  \u00b7  " + L("Gross hours") + " " + Sessions.dur(d.gross), 12, d.overCap() ? WARN : SUBTLE, "sans-serif", 8);
+        }
+        if (!any) label(box, "No sessions yet. Go on duty in your driver app, or switch auto-accept on.", 13, SUBTLE, "sans-serif", 12);
+        AlertDialog dlg = new AlertDialog.Builder(this).setView(sv).setPositiveButton(L("Close"), null).create();
+        dlg.show();
+        dlg.getWindow().setBackgroundDrawable(shape(SURFACE, 16, LINE));
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ACCENT_FG);
+    }
+
+    static {
+        I18n.a("Today's hours", "आज के घंटे", "ఈ రోజు గంటలు");
+        I18n.a("Timetable", "समय सारणी", "సమయ పట్టిక");
+        I18n.a("Effective hours", "प्रभावी घंटे", "ప్రభావవంతమైన గంటలు");
+        I18n.a("Gross hours", "कुल घंटे", "మొత్తం గంటలు");
+        I18n.a("now", "अभी", "ఇప్పుడు");
+        I18n.a("Cost", "खर्च", "ఖర్చు");
+        I18n.a("Per km", "प्रति किमी", "కిమీకి");
+    }
+
     void achievements(List<Engage.Badge> badges) {
         ScrollView sv = new ScrollView(this);
         LinearLayout box = col();
@@ -1577,8 +1637,8 @@ public class MainActivity extends Activity {
         }
         AlertDialog dlg = new AlertDialog.Builder(this).setView(sv).setPositiveButton(L("Close"), null).create();
         dlg.show();
-        dlg.getWindow().setBackgroundDrawable(shape(SURFACE, 22, LINE));
-        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ACCENT);
+        dlg.getWindow().setBackgroundDrawable(shape(SURFACE, 16, LINE));
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ACCENT_FG);
     }
 
     static {
@@ -1601,10 +1661,10 @@ public class MainActivity extends Activity {
         for (Ride r : parseAllRides(sp)) if (r.ongoing()) { on = r; break; }
         if (on == null) return;
         final Ride x = on;
-        LinearLayout c = card(root, 16);
-        c.setBackground(shape(ACCENT_SOFT, 16, ACCENT));
+        LinearLayout c = card(root, 12);
+        c.setBackground(shape(ACCENT_SOFT, R_CARD, ACCENT));
         LinearLayout r = row();
-        r.addView(badge(vehicleIcon(x.type), SURFACE, ACCENT, 44, 0));
+        r.addView(badge(vehicleIcon(x.type), SURFACE, ACCENT_FG, 44, 0));
         LinearLayout t = col();
         t.setPadding(dp(12), 0, dp(8), 0);
         label(t, "Ongoing ride", 15, TEXT, "sans-serif-medium", 0);
@@ -1612,7 +1672,7 @@ public class MainActivity extends Activity {
         r.addView(t, weight());
         ImageView chev = new ImageView(this);
         chev.setImageResource(R.drawable.ic_chevron_right);
-        chev.setColorFilter(ACCENT);
+        chev.setColorFilter(ACCENT_FG);
         chev.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         r.addView(chev, new LinearLayout.LayoutParams(dp(24), dp(24)));
         c.addView(r);
@@ -1948,7 +2008,7 @@ public class MainActivity extends Activity {
             double[] a = top.get(i).getValue();
             final double la = a[2] / a[0], lo = a[3] / a[0];
             final String nm = names.get(top.get(i).getKey());
-            TextView t = label(c, nm + "  ·  " + (int) a[0] + " " + L("rides") + "  ·  ₹" + Math.round(a[1] / a[0]) + " " + L("avg"), 14, ACCENT, "sans-serif-medium", 8);
+            TextView t = label(c, nm + "  ·  " + (int) a[0] + " " + L("rides") + "  ·  ₹" + Math.round(a[1] / a[0]) + " " + L("avg"), 14, ACCENT_FG, "sans-serif-medium", 8);
             t.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:" + la + "," + lo + "?q=" + la + "," + lo + "(" + android.net.Uri.encode(nm) + ")"))));
         }
     }
@@ -2069,7 +2129,7 @@ public class MainActivity extends Activity {
                     heading(c, "Busy hours", "What you tend to be offered, not the whole city's demand.", any && range != null ? 14 : 0);
                     StringBuilder sb = new StringBuilder();
                     for (int h : dem.best(3)) sb.append(sb.length() > 0 ? "   ·   " : "").append(h % 12 == 0 ? 12 : h % 12).append(h < 12 ? " AM" : " PM");
-                    label(c, sb.toString(), 18, ACCENT, "sans-serif-medium", 8);
+                    label(c, sb.toString(), 18, ACCENT_FG, "sans-serif-medium", 8);
                     int top = dem.best(1).isEmpty() ? 0 : dem.best(1).get(0);
                     if (!dem.best(1).isEmpty()) label(c, F("About %s offers an hour at the busiest time", n(Math.rint(dem.offers[top] * 10) / 10)) + (dem.fare[top] > 0 ? "  ·  ₹" + Math.round(dem.fare[top]) + " " + L("average") : ""), 12, SUBTLE, "sans-serif", 2);
                 }
@@ -2078,7 +2138,7 @@ public class MainActivity extends Activity {
                     any = true;
                     heading(c, "Good places to wait", "Tap one to open it in Maps.", any ? 14 : 0);
                     for (final Chaining.Area a : wait) {
-                        TextView t = label(c, a.name + "  ·  " + fmtDist(sp, a.distKm) + "  ·  ₹" + Math.round(a.avgFare) + " " + L("average"), 14, ACCENT, "sans-serif-medium", 8);
+                        TextView t = label(c, a.name + "  ·  " + fmtDist(sp, a.distKm) + "  ·  ₹" + Math.round(a.avgFare) + " " + L("average"), 14, ACCENT_FG, "sans-serif-medium", 8);
                         t.setMinimumHeight(dp(40)); t.setGravity(android.view.Gravity.CENTER_VERTICAL);
                         t.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:" + a.lat + "," + a.lon + "?q=" + a.lat + "," + a.lon + "(" + android.net.Uri.encode(a.name) + ")"))));
                     }
@@ -2160,7 +2220,7 @@ public class MainActivity extends Activity {
     // ---------- insights: simple averages over the stored rides (an estimate, not a model) ----------
     void insights(LinearLayout root) {
         section(root, "Insights", null, null);
-        LinearLayout c = card(root, 16);
+        LinearLayout c = card(root, 12);
         Map<Long, Double> perDay = new java.util.TreeMap<>();
         double[] hourFare = new double[24];
         Calendar cal = Calendar.getInstance();
@@ -2248,14 +2308,14 @@ public class MainActivity extends Activity {
             label(root, "Settings", 24, TEXT, "sans-serif-medium", 0);
             label(root, "Choose which rides are accepted.", 14, SUBTLE, "sans-serif", 4);
         }
-        LinearLayout c = card(root, 16);
+        LinearLayout c = card(root, 12);
         c.setPadding(dp(16), dp(4), dp(16), dp(4));
         for (int o = 0; o < order.length; o++) {
             final int i = order[o], idx = i;
             if (o > 0) divider(c, 0);
             LinearLayout r = row();
             r.setPadding(0, dp(10), 0, dp(10));
-            r.addView(badge(SECTION_ICONS[i], ACCENT_SOFT, ACCENT, 38, 0));
+            r.addView(badge(SECTION_ICONS[i], ACCENT_SOFT, ACCENT_FG, 38, 0));
             LinearLayout t = col();
             t.setPadding(dp(12), 0, dp(8), 0);
             label(t, SECTIONS[i], 15, TEXT, "sans-serif-medium", 0);
@@ -2282,7 +2342,7 @@ public class MainActivity extends Activity {
         title.setPadding(dp(12), 0, 0, 0);
         head.addView(title, weight());
         root.addView(head);
-        LinearLayout c = card(root, 16);
+        LinearLayout c = card(root, 12);
         int num = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
         final Runnable[] save = new Runnable[1];
         final boolean[] redraw = {false};
@@ -2439,7 +2499,7 @@ public class MainActivity extends Activity {
                     @Override public void onNothingSelected(AdapterView<?> p) { }
                 });
                 c.addView(langSpin);
-                CheckBox darkBox = check("Dark mode", sp.getBoolean("dark", true));
+                CheckBox darkBox = check("Dark mode", sp.getBoolean("dark", false));
                 CheckBox bubble = check("Show the floating Vamsify bubble over driver apps", sp.getBoolean("bubble", true));
                 CheckBox trip = check("Show trip details after accepting", sp.getBoolean("trip", true));
                 LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
@@ -2448,7 +2508,7 @@ public class MainActivity extends Activity {
                 c.addView(bubble, new LinearLayout.LayoutParams(-1, -2));
                 c.addView(trip, new LinearLayout.LayoutParams(-1, -2));
                 save[0] = () -> {
-                    redraw[0] = darkBox.isChecked() != sp.getBoolean("dark", true) || !lang[0].equals(sp.getString("lang", "en"));
+                    redraw[0] = darkBox.isChecked() != sp.getBoolean("dark", false) || !lang[0].equals(sp.getString("lang", "en"));
                     sp.edit().putString("lang", lang[0]).putBoolean("dark", darkBox.isChecked())
                         .putBoolean("bubble", bubble.isChecked()).putBoolean("trip", trip.isChecked()).apply();
                 };
@@ -2657,20 +2717,19 @@ public class MainActivity extends Activity {
         frame.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
 
         bottom = col();
-        View line = new View(this);
-        line.setBackgroundColor(LINE);
-        bottom.addView(line, new LinearLayout.LayoutParams(-1, dp(1)));
         nav = new LinearLayout(this);
-        nav.setBackgroundColor(SURFACE);
-        nav.setPadding(dp(8), dp(6), dp(8), dp(6));
-        bottom.setElevation(dp(8));
-        String[] names = {"Home", "History", "Money", "Settings"};
+        nav.setBackgroundColor(SURFACE); // flat bar; the open tab gets a yellow indicator
+        nav.setPadding(dp(8), dp(4), dp(8), dp(4));
+        View navLine = new View(this);
+        navLine.setBackgroundColor(LINE);
+        bottom.addView(navLine, new LinearLayout.LayoutParams(-1, dp(1)));
+        String[] names = {"Home", "History", "Earnings", "Settings"};
         int[] icons = {R.drawable.ic_home, R.drawable.ic_history, R.drawable.ic_wallet, R.drawable.ic_settings};
         for (int i = 0; i < 4; i++) {
             final int idx = i;
             LinearLayout item = col();
             item.setGravity(Gravity.CENTER);
-            item.setPadding(0, dp(10), 0, dp(10));
+            item.setPadding(0, dp(8), 0, dp(8)); // tall enough for a 48dp touch target
             ImageView ic = new ImageView(this);
             ic.setImageResource(icons[i]);
             LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(dp(24), dp(24));

@@ -36,7 +36,7 @@ def main():
     time.sleep(4)
 
     # ---- Money: smart guidance and the offer log
-    go("Money", 2.5)
+    go("Earnings", 2.5)
     check(scroll_to("Smart guidance"), "Money shows the Smart guidance section")
     time.sleep(2)
     scroll_to("Try a rule change")

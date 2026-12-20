@@ -96,7 +96,7 @@ def main():
     go("Ride details", 2.4, contains=True)
     shot("06_ride_details")
     back()
-    go("Money", 2.2)
+    go("Earnings", 2.2)
     shot("07_money")
     print("done: " + ", ".join(sorted(os.listdir(OUT))))
 
