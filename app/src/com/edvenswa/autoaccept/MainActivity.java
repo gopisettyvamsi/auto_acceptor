@@ -1618,6 +1618,12 @@ public class MainActivity extends Activity {
         I18n.a("Effective hours", "प्रभावी घंटे", "ప్రభావవంతమైన గంటలు");
         I18n.a("Gross hours", "कुल घंटे", "మొత్తం గంటలు");
         I18n.a("now", "अभी", "ఇప్పుడు");
+        I18n.a("Areas to avoid", "बचने के क्षेत्र", "తప్పించాల్సిన ప్రాంతాలు");
+        I18n.a("In an area you avoid", "आपके बचने वाले क्षेत्र में", "మీరు తప్పించే ప్రాంతంలో ఉంది");
+        I18n.a("Checking the area", "क्षेत्र जाँच रहे हैं", "ప్రాంతాన్ని తనిఖీ చేస్తున్నాం");
+        I18n.a("Choose areas on the map", "नक्शे पर क्षेत्र चुनें", "మ్యాప్‌లో ప్రాంతాలను ఎంచుకోండి");
+        I18n.a("Add or change areas on the map", "नक्शे पर क्षेत्र जोड़ें या बदलें", "మ్యాప్‌లో ప్రాంతాలను జోడించండి లేదా మార్చండి");
+        I18n.a("Remove", "हटाएँ", "తొలగించు");
         I18n.a("Daily hours limit (hours)", "दैनिक घंटे सीमा (घंटे)", "రోజువారీ గంటల పరిమితి (గంటలు)");
         I18n.a("Cost", "खर्च", "ఖర్చు");
         I18n.a("Per km", "प्रति किमी", "కిమీకి");
@@ -2429,12 +2435,39 @@ public class MainActivity extends Activity {
                 sl.topMargin = dp(12);
                 c.addView(stayOn, sl);
                 EditText stayAreas = field(c, "Stay In areas", "Place names. Both the pickup and the drop must be inside.", sp.getString("stay_areas", ""), InputType.TYPE_CLASS_TEXT, 4);
+                divider(c, 16);
+                label(c, "Areas to avoid", 16, TEXT, "sans-serif-medium", 14);
+                label(c, "Rides picked up in these areas, or dropping in them, are not auto-accepted. Pick them on a map.", 13, SUBTLE, "sans-serif", 4);
+                CheckBox avPick = check("Avoid pickups in these areas", sp.getBoolean("avoid_pick", true));
+                CheckBox avDrop = check("Avoid drops in these areas", sp.getBoolean("avoid_drop", true));
+                c.addView(avPick);
+                c.addView(avDrop);
+                List<Avoid.Zone> avZones = Avoid.parse(sp.getString("avoid", ""));
+                for (int zi = 0; zi < avZones.size(); zi++) {
+                    final int idx = zi;
+                    Avoid.Zone z = avZones.get(zi);
+                    LinearLayout zr = row();
+                    zr.setMinimumHeight(dp(48));
+                    zr.addView(tv(z.name + "  \u00b7  " + (z.radius >= 1000 ? n2(z.radius / 1000) + " km" : Math.round(z.radius) + " m"), 14, TEXT, "sans-serif-medium"), weight());
+                    TextView rm = tv("Remove", 14, ACCENT_FG, "sans-serif-medium");
+                    rm.setGravity(Gravity.CENTER_VERTICAL);
+                    rm.setMinHeight(dp(48));
+                    rm.setPadding(dp(8), 0, 0, 0);
+                    rm.setOnClickListener(v -> { sp.edit().putString("avoid", Avoid.remove(sp.getString("avoid", ""), idx)).apply(); settings(); });
+                    zr.addView(rm);
+                    c.addView(zr, new LinearLayout.LayoutParams(-1, -2));
+                }
+                button(c, avZones.isEmpty() ? "Choose areas on the map" : "Add or change areas on the map", false, 8).setOnClickListener(v -> {
+                    save[0].run(); // keep what was typed on this page before leaving it
+                    startActivity(new Intent(this, AvoidMapActivity.class));
+                });
                 label(c, "Then prefer", 14, TEXT, "sans-serif-medium", 14);
                 final int[] sortSel = {Math.max(0, Math.min(3, PrefsGuard.getInt(sp, "sort", 0)))};
                 segmented(c, new String[]{"Nearest", "Best ₹/km", "Top fare", "Most kept"}, sortSel[0], 6, k -> sortSel[0] = k);
                 label(c, "Priority: Go To first, then Stay In, then your choice below.", 13, SUBTLE, "sans-serif", 8);
                 save[0] = () -> sp.edit().putBoolean("goto_on", goOn.isChecked()).putString("goto_areas", goAreas.getText().toString())
                     .putBoolean("stay_on", stayOn.isChecked()).putString("stay_areas", stayAreas.getText().toString())
+                    .putBoolean("avoid_pick", avPick.isChecked()).putBoolean("avoid_drop", avDrop.isChecked())
                     .putInt("sort", sortSel[0]).apply();
                 break;
             }

@@ -95,6 +95,7 @@ public class AcceptService extends AccessibilityService {
         AccessibilityNodeInfo accept, node, reject;
         Rect acceptBounds = new Rect(), fareBounds = new Rect(), distBounds = new Rect();
         String text = "", pickupAddr = "", dropAddr = "", type = "Bike", key = "", reason;
+        boolean hold;  // waiting for the address lookup of an avoided area
         double fare, base, bonus, perKm, dist, fuel; // fare = base + any extra the customer added
         int rank;      // 2 = matches Go To, 1 = matches Stay In, 0 = neither
         String tag = "";
@@ -334,7 +335,7 @@ public class AcceptService extends AccessibilityService {
         lastCards = cards;
 
         if (cards.isEmpty()) {
-            alerted.clear(); skipped.clear(); offered.clear();
+            alerted.clear(); skipped.clear(); offered.clear(); firstSeen.clear();
             h.removeCallbacks(tick);
             removeChips();
             sp.edit().putString("dump", "pkg=" + pkg + "\nresult=no ride request on screen\n\n" + dump).apply();
@@ -348,6 +349,8 @@ public class AcceptService extends AccessibilityService {
         boolean goOn = sp.getBoolean("goto_on", false), stayOn = sp.getBoolean("stay_on", false);
         boolean strictGo = goOn && sp.getBoolean("goto_strict", false), strictStay = stayOn && sp.getBoolean("stay_strict", false);
         String goAreas = sp.getString("goto_areas", ""), stayAreas = sp.getString("stay_areas", "");
+        List<Avoid.Zone> avoidZones = Avoid.parse(sp.getString("avoid", ""));
+        boolean avoidPick = sp.getBoolean("avoid_pick", true), avoidDrop = sp.getBoolean("avoid_drop", true);
         for (Card c : cards) {
             double dist = (c.pickup == null ? 0 : c.pickup) + (c.drop == null ? 0 : c.drop);
             c.type = MainActivity.rideType(sp, c.text);
@@ -364,6 +367,14 @@ public class AcceptService extends AccessibilityService {
             if (auto && c.reason == null && (strictGo || strictStay) && !((strictGo && go) || (strictStay && stay)))
                 c.reason = I18n.t(sp, strictGo && strictStay ? "Ride is outside your Go To and Stay In areas"
                     : strictGo ? "Drop is outside your Go To areas" : "Ride is outside your Stay In areas");
+            if (!avoidZones.isEmpty()) { // areas picked on the map: "" = still looking the address up, a name = inside that area
+                String av = avoidCheck(c, avoidZones, avoidPick, avoidDrop, now);
+                if (av != null && av.isEmpty()) c.hold = true;
+                else if (av != null) {
+                    c.tag = "Avoid"; c.rank = 0;
+                    if (auto && c.reason == null) c.reason = I18n.t(sp, "In an area you avoid") + ": " + av;
+                }
+            }
             summary.append("card fare=").append(c.fare).append(" pickup=").append(c.pickup).append(" drop=").append(c.drop)
                 .append(" mins=").append(c.mins).append(" type=").append(c.type)
                 .append(" reason=").append(c.reason).append('\n');
@@ -375,7 +386,7 @@ public class AcceptService extends AccessibilityService {
         boolean cooling = auto && now - lastClick < MainActivity.pref(sp, "cool", 4) * 1000;
         if (auto && !cooling)
             for (Card c : cards)
-                if (c.accept != null && c.reason == null && !recentlyAccepted(c.key, now) && (pick == null || better(c, pick, PrefsGuard.getInt(sp, "sort", 0)))) pick = c;
+                if (c.accept != null && c.reason == null && !c.hold && !recentlyAccepted(c.key, now) && (pick == null || better(c, pick, PrefsGuard.getInt(sp, "sort", 0)))) pick = c;
         for (Card c : cards) {
             boolean pending = c.key.equals(pendingKey) && now < pendingUntil; // chosen already, waiting out the response delay
             c.statusGood = c == pick || pending;
@@ -383,6 +394,7 @@ public class AcceptService extends AccessibilityService {
             else if (c == pick || pending) c.status = I18n.t(sp, "Accepting this ride") + (c.dist > 0 ? "  ·  " + I18n.t(sp, "Score") + " " + MainActivity.score(sp, c.fare, c.dist, c.type) : "");
             else if (recentlyAccepted(c.key, now)) c.status = I18n.t(sp, "Already accepted");
             else if (c.reason != null) c.status = c.reason;
+            else if (c.hold) c.status = I18n.t(sp, "Checking the area");
             else if (c.accept == null) c.status = I18n.t(sp, "Accept button not visible");
             else if (cooling) c.status = I18n.t(sp, "Waiting after the last accept");
             else c.status = I18n.t(sp, "Another ride has priority");
@@ -427,6 +439,47 @@ public class AcceptService extends AccessibilityService {
                 }
             }
         }
+    }
+
+    // ---- areas to avoid (picked on the map)
+    final Map<String, double[]> coords = new HashMap<>(); // address -> {lat, lon}; an empty array = the lookup found nothing
+    final Set<String> geoPending = new HashSet<>();
+    final Map<String, Long> firstSeen = new HashMap<>();
+    static final long AVOID_WAIT_MS = 2000; // never hold a ride longer than this while an address is looked up
+
+    /** null = not in an avoided area, "" = the address is still being looked up, otherwise the name of the area it is in. */
+    String avoidCheck(Card c, List<Avoid.Zone> zs, boolean pick, boolean drop, long now) {
+        boolean unknown = false;
+        for (String addr : new String[]{pick ? c.pickupAddr : null, drop ? c.dropAddr : null}) {
+            if (addr == null || addr.trim().length() < 4) continue;
+            String byName = Avoid.nameHit(zs, addr); // instant, works offline
+            if (byName != null) return byName;
+            double[] co = coords.get(addr);
+            if (co == null) { lookup(addr); unknown = true; }
+            else if (co.length == 2) { String hit = Avoid.hit(zs, co[0], co[1]); if (hit != null) return hit; }
+        }
+        if (!unknown) return null;
+        Long t0 = firstSeen.get(c.key);
+        if (t0 == null) { firstSeen.put(c.key, now); return ""; }
+        return now - t0 < AVOID_WAIT_MS ? "" : null;
+    }
+
+    void lookup(final String addr) {
+        if (!android.location.Geocoder.isPresent()) { coords.put(addr, new double[0]); return; }
+        if (!geoPending.add(addr)) return;
+        if (coords.size() > 300) coords.clear();
+        final android.location.Location near = lastLocation(this);
+        new Thread(() -> {
+            double[] found = new double[0];
+            try {
+                android.location.Geocoder g = new android.location.Geocoder(this, Locale.getDefault());
+                List<android.location.Address> r = near == null ? g.getFromLocationName(addr, 1)
+                    : g.getFromLocationName(addr, 1, near.getLatitude() - 0.5, near.getLongitude() - 0.5, near.getLatitude() + 0.5, near.getLongitude() + 0.5);
+                if (r != null && !r.isEmpty()) found = new double[]{r.get(0).getLatitude(), r.get(0).getLongitude()};
+            } catch (Exception e) { /* no network or no result: the area name match still works */ }
+            final double[] result = found;
+            h.post(() -> { coords.put(addr, result); geoPending.remove(addr); });
+        }).start();
     }
 
     static String shorten(String s) { return s.length() > 90 ? s.substring(0, 90) + "\u2026" : s; }
