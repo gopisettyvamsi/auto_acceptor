@@ -29,6 +29,17 @@ public class ProfileCheck {
         assert Arrays.equals(g.reject, new String[]{"Reject", "Decline", "Skip"});
         assert s.get("com.rapido.rider") == g && s.get("com.unknown.app") == g : "unlisted apps use the generic profile";
 
+        // Uber India card as seen in a screenshot (not a captured screen): comma fare, "Match", time and distance on one line
+        Profile u = s.get("com.ubercab.driver");
+        assert Profile.isLabel("Match", u.accept) && Profile.isLabel("Accept", u.accept);
+        Profile.cur = u;
+        double[] f = FareParser.parse(Arrays.asList("Go Intercity - 0% tax", "₹13,482.01", "₹500.00 allowance included", "2 min • 0.3 km", "Kaushambi, Gate 1"));
+        assert f != null && f[0] == 13482.01 : Arrays.toString(f);
+        assert u.dist.matcher("2 min • 0.3 km").find() && u.dist.matcher("17 hr 26 min • 1100.5 km").find() && !u.dist.matcher("2 min").find()
+            && u.dist.matcher("6 min (1.0 km)").find() && u.dist.matcher("8 hr 28 min (609.9 km)").find();
+        Profile.cur = g;
+        assert FareParser.parse(Arrays.asList("₹60", "0.9 km")) [0] == 60 : "Rapido unchanged";
+
         // per-app override: only the listed keys change, the rest is inherited; language labels are added only for that language
         Profile.Set o = Profile.parse("[*]\naccept = Accept\nfare = ₹([0-9]+)\n[com.x]\naccept = Confirm | Match\naccept.hi = स्वीकार\n[com.y]\nfare = \\$([0-9.]+)\n", "hi");
         assert Arrays.equals(o.get("com.x").accept, new String[]{"Confirm", "Match", "स्वीकार"});

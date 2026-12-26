@@ -13,6 +13,10 @@ dist = ^\s*([0-9]+(?:\.[0-9]+)?)\s*(km|m)\b
 km = ([0-9]+(?:\.[0-9]+)?)\s*km
 mins = ([0-9]+)\s*min
 
-# Example for an app whose Accept button has other wording. Add it only after a captured screen shows the real label:
-# [com.ubercab.driver]
-# accept = Accept | Confirm
+# Uber (India), from screenshots of its ride request card; not yet checked against a captured screen:
+# the button reads "Match", fares have thousands commas ("₹13,482.01"), and a distance shares its line with the time
+# ("2 min • 0.3 km"), so a distance is also read after a bullet or a bracket ("6 min (1.0 km)"). Rapido's section is unchanged (it uses [*]).
+[com.ubercab.driver]
+accept = Accept | Match | Confirm
+fare = (?:₹|Rs\.?|INR)\s*([0-9][0-9,]*(?:\.[0-9]+)?)
+dist = (?:^|[•(])\s*([0-9]+(?:\.[0-9]+)?)\s*(km|m)\b
