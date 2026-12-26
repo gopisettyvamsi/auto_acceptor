@@ -1,15 +1,13 @@
 package com.edvenswa.autoaccept;
 
 import android.content.SharedPreferences;
-import java.util.Calendar;
-import java.util.GregorianCalendar;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Every filter in Engine.decide: one case that must pass, one that must be turned away with the right reason, plus the money formulas.
- * Run: test/run.ps1   (or see its javac/java lines)
+ * The rider's rule in Engine.decide (minimum fare, maximum pickup, maximum drop, minimum earning per km), the money formulas,
+ * the rating and the one-line summary. Run: test/run.ps1
  */
 public class EngineCheck {
     static class Fake implements SharedPreferences {
@@ -28,10 +26,6 @@ public class EngineCheck {
         public Editor edit() { throw new UnsupportedOperationException(); }
     }
 
-    static final Calendar WED_NOON = new GregorianCalendar(2026, Calendar.NOVEMBER, 25, 12, 0);   // no time profile
-    static final Calendar WED_8AM = new GregorianCalendar(2026, Calendar.NOVEMBER, 25, 8, 0);     // peak
-    static final Calendar WED_11PM = new GregorianCalendar(2026, Calendar.NOVEMBER, 25, 23, 0);   // night
-    static final Calendar SAT_NOON = new GregorianCalendar(2026, Calendar.NOVEMBER, 28, 12, 0);   // weekend
     static int checks = 0;
 
     static void eq(Object want, Object got, String what) {
@@ -39,117 +33,73 @@ public class EngineCheck {
         if (want == null ? got != null : !want.equals(got)) throw new AssertionError(what + ": wanted <" + want + "> but got <" + got + ">");
     }
 
-    static String d(Fake sp, Double fare, Double pk, Double dr, int mins, String type, double away, Engine.Day day, Calendar now) {
-        return Engine.decide(sp, fare, pk, dr, mins, type, away, () -> day, now);
-    }
-
-    /** A 100 rupee, 2 km pickup, 8 km drop bike ride at noon on a Wednesday, no day history. */
-    static String r(Fake sp) { return d(sp, 100.0, 2.0, 8.0, 30, "Bike", -1, new Engine.Day(), WED_NOON); }
-
     static void has(String reason, String part, String what) {
         checks++;
         if (reason == null || !reason.contains(part)) throw new AssertionError(what + ": reason <" + reason + "> should contain <" + part + ">");
     }
 
+    /** A 100 rupee ride, 2 km pickup, 8 km drop. */
+    static String r(Fake sp) { return Engine.decide(sp, 100.0, 2.0, 8.0); }
+
     public static void main(String[] a) {
-        // no filters set: everything passes
-        eq(null, r(new Fake()), "no filters");
-        has(r(new Fake().set("break_on", true)), "break", "break mode");
+        // no rule set: everything passes
+        eq(null, r(new Fake()), "no rule");
+        eq(null, Engine.decide(new Fake(), 5.0, null, null), "no rule, no distances");
 
-        // minimum fare, and OR mode (fare OR earnings per km)
-        has(r(new Fake().set("fare", 120)), "below your minimum of ₹120", "min fare");
+        // minimum fare
+        has(r(new Fake().set("fare", 120)), "below your minimum of \u20B9120", "min fare");
         eq(null, r(new Fake().set("fare", 100)), "fare equal to the minimum passes");
-        eq(null, r(new Fake().set("fare", 120).set("perkm", 9).set("or_mode", true)), "OR: 10/km beats 9/km although fare is low");
-        has(r(new Fake().set("fare", 120).set("perkm", 11).set("or_mode", true)), "below your minimum of ₹120", "OR: neither passes");
 
-        // reject range, max fare
-        has(r(new Fake().set("rejlo", 90).set("rejhi", 110)), "reject range", "reject range");
-        eq(null, r(new Fake().set("rejlo", 101).set("rejhi", 110)), "outside the reject range");
-        has(r(new Fake().set("maxfare", 99)), "above your maximum", "max fare");
+        // maximum pickup distance
+        has(r(new Fake().set("dist", 1.5)), "Pickup 2 km is farther than your limit of 1.5 km", "pickup limit");
+        eq(null, r(new Fake().set("dist", 2)), "pickup exactly on the limit");
+        has(Engine.decide(new Fake().set("dist", 3), 100.0, null, 8.0), "Pickup distance not shown", "pickup unknown");
 
-        // trip length
-        has(r(new Fake().set("mintrip", 11)), "shorter than your minimum", "min trip");
-        has(r(new Fake().set("maxtrip", 9)), "longer than your limit", "max trip");
-        eq(null, r(new Fake().set("mintrip", 10).set("maxtrip", 10)), "trip exactly on both limits");
-        has(d(new Fake().set("mintrip", 1), 100.0, null, null, 30, "Bike", -1, new Engine.Day(), WED_NOON), "Distance not shown", "no distance");
+        // maximum drop distance
+        has(r(new Fake().set("dropmax", 7)), "Drop 8 km is farther than your limit of 7 km", "drop limit");
+        eq(null, r(new Fake().set("dropmax", 8)), "drop exactly on the limit");
+        has(Engine.decide(new Fake().set("dropmax", 9), 100.0, 2.0, null), "Drop distance not shown", "drop unknown");
 
-        // ride minutes: unknown (-1) never blocks
-        has(r(new Fake().set("maxmins", 20)), "longer than your limit of 20", "max minutes");
-        eq(null, d(new Fake().set("maxmins", 20), 100.0, 2.0, 8.0, -1, "Bike", -1, new Engine.Day(), WED_NOON), "unknown minutes");
+        // minimum earning per km: 100 / 10 km = 10
+        has(r(new Fake().set("perkm", 11)), "Pays \u20B910.0 per km, below your minimum of \u20B911", "per km");
+        eq(null, r(new Fake().set("perkm", 10)), "per km exactly on the minimum");
+        has(Engine.decide(new Fake().set("perkm", 5), 100.0, null, null), "Distance not shown", "per km unknown");
 
-        // profit after fuel: bike 105/45 = 2.333/km, 10 km -> 23.3, net 76.7
-        has(r(new Fake().set("minprofit", 80)), "Profit ₹77 after fuel", "min profit");
-        eq(null, r(new Fake().set("minprofit", 76)), "profit above minimum");
-        has(r(new Fake().set("minnetkm", 8)), "per km after fuel", "profit per km");
-        has(r(new Fake().set("minhr", 200)), "per hour", "profit per hour");   // 76.7 / 0.5 h = 153
-        eq(null, r(new Fake().set("minhr", 150)), "profit per hour ok");
+        // all four together; the first failing rule names the reason
+        Fake all = new Fake().set("fare", 30).set("dist", 3).set("dropmax", 15).set("perkm", 6);
+        eq(null, Engine.decide(all, 80.0, 2.0, 8.0), "good ride");
+        has(Engine.decide(all, 20.0, 2.0, 8.0), "Fare", "fare first");
+        has(Engine.decide(all, 80.0, 4.0, 8.0), "Pickup", "pickup second");
+        has(Engine.decide(all, 80.0, 2.0, 16.0), "Drop", "drop third");
+        has(Engine.decide(all, 50.0, 2.0, 8.0), "per km", "per km last");
 
-        // maintenance per km is part of the cost
-        eq(2.3333, Math.round(Engine.costPerKm(new Fake(), "Bike") * 10000) / 10000.0, "bike cost per km");
-        eq(3.3333, Math.round(Engine.costPerKm(new Fake().set("maint", 1), "Bike") * 10000) / 10000.0, "maintenance added");
-        eq(7.0, Engine.costPerKm(new Fake(), "Car"), "car cost per km");
-        eq(2.3333, Math.round(Engine.costPerKm(new Fake(), "Spaceship") * 10000) / 10000.0, "unknown type counts as Bike");
+        // an empty or zero value means no limit; a removed setting from an older version is simply ignored
+        eq(null, r(new Fake().set("fare", "").set("dist", 0).set("rejlo", 90).set("rejhi", 110).set("maxfare", 99).set("minprofit", 500)), "blank, zero and removed settings");
 
-        // daily limits and goal
-        Engine.Day busy = new Engine.Day(); busy.rides = 5; busy.km = 40; busy.earned = 900; busy.first = WED_NOON.getTimeInMillis() - 11 * 3600000L;
-        has(d(new Fake().set("dayrides", 5), 100.0, 2.0, 8.0, 30, "Bike", -1, busy, WED_NOON), "Daily limit of 5 rides", "daily rides");
-        has(d(new Fake().set("daykm", 40), 100.0, 2.0, 8.0, 30, "Bike", -1, busy, WED_NOON), "Daily limit of 40 km", "daily km");
-        eq(null, d(new Fake().set("dayrides", 6).set("daykm", 41), 100.0, 2.0, 8.0, 30, "Bike", -1, busy, WED_NOON), "under the daily limits");
-        has(d(new Fake().set("goal", 900).set("goal_stop", true), 100.0, 2.0, 8.0, 30, "Bike", -1, busy, WED_NOON), "Daily goal reached", "goal");
-        eq(null, d(new Fake().set("goal", 900), 100.0, 2.0, 8.0, 30, "Bike", -1, busy, WED_NOON), "goal without stop switch");
-        has(d(new Fake().set("maxhrs", 10), 100.0, 2.0, 8.0, 30, "Bike", -1, busy, WED_NOON), "more than 10 hours", "max working hours");
-        eq(null, d(new Fake().set("maxhrs", 12), 100.0, 2.0, 8.0, 30, "Bike", -1, busy, WED_NOON), "under max working hours");
-        eq(null, d(new Fake().set("maxhrs", 1), 100.0, 2.0, 8.0, 30, "Bike", -1, new Engine.Day(), WED_NOON), "no rides yet today");
-
-        // shift hours, including one that crosses midnight, and a typo
-        has(r(new Fake().set("shift_from", 13).set("shift_to", 20)), "Outside your shift hours", "before shift");
-        eq(null, r(new Fake().set("shift_from", 9).set("shift_to", 20)), "inside shift");
-        eq(null, d(new Fake().set("shift_from", 20).set("shift_to", 6), 100.0, 2.0, 8.0, 30, "Bike", -1, new Engine.Day(), WED_11PM), "overnight shift, 11 PM");
-        has(r(new Fake().set("shift_from", 20).set("shift_to", 6)), "Outside your shift hours", "overnight shift, noon");
-        eq(null, r(new Fake().set("shift_from", "abc").set("shift_to", 6)), "typo means no limit");
-
-        // base radius: unknown location never blocks
-        has(d(new Fake().set("radius", 3), 100.0, 2.0, 8.0, 30, "Bike", 5.0, new Engine.Day(), WED_NOON), "outside your", "radius");
-        eq(null, d(new Fake().set("radius", 3), 100.0, 2.0, 8.0, 30, "Bike", -1, new Engine.Day(), WED_NOON), "unknown location");
-        eq(null, d(new Fake().set("radius", 3), 100.0, 2.0, 8.0, 30, "Bike", 3.0, new Engine.Day(), WED_NOON), "exactly on the radius");
-
-        // ride score: net 7.67/km, target 8 -> 47
-        eq(47, Engine.score(new Fake(), 100, 10, "Bike"), "score");
-        eq(-1, Engine.score(new Fake(), 100, 0, "Bike"), "score without distance");
-        has(r(new Fake().set("minscore", 60)), "Ride score 47", "min score");
-        eq(null, r(new Fake().set("minscore", 47)), "score equal to the minimum");
-
-        // pickup and drop limits, unknown distances
-        has(r(new Fake().set("dist", 1.5)), "Pickup 2 km is farther than your limit of 1.5 km", "max pickup");
-        has(d(new Fake().set("dist", 1.5), 100.0, null, 8.0, 30, "Bike", -1, new Engine.Day(), WED_NOON), "Pickup distance not shown", "pickup unknown");
-        has(r(new Fake().set("dropmax", 7)), "Drop 8 km is farther", "max drop");
-        has(d(new Fake().set("dropmax", 7), 100.0, 2.0, null, 30, "Bike", -1, new Engine.Day(), WED_NOON), "Drop distance not shown", "drop unknown");
-        has(r(new Fake().set("dist", 1.5).set("dist_unit", "m")), "2000 m is farther than your limit of 1500 m", "metres are shown when chosen");
-
-        // earnings per km: 100 / 10 km = 10
-        has(r(new Fake().set("perkm", 11)), "Pays ₹10.0 per km", "min per km");
-        eq(null, r(new Fake().set("perkm", 10)), "per km equal to the minimum");
-        has(d(new Fake().set("perkm", 5), 100.0, null, null, 30, "Bike", -1, new Engine.Day(), WED_NOON), "Distance not shown", "per km unknown");
-        eq(null, r(new Fake().set("fare", 90).set("perkm", 11).set("or_mode", true)), "OR: fare passes so per km is not needed");
-
-        // time profiles: a blank override falls back to the base value
-        Fake tp = new Fake().set("fare", 120).set("tp_peak_fare", 80).set("tp_weekend_fare", 150);
-        eq(null, d(tp, 100.0, 2.0, 8.0, 30, "Bike", -1, new Engine.Day(), WED_8AM), "peak override lowers the minimum");
-        has(d(tp, 100.0, 2.0, 8.0, 30, "Bike", -1, new Engine.Day(), WED_NOON), "below your minimum of ₹120", "normal hours use the base value");
-        has(d(tp, 100.0, 2.0, 8.0, 30, "Bike", -1, new Engine.Day(), SAT_NOON), "below your minimum of ₹150", "weekend override");
-        eq("weekend", Engine.slot(SAT_NOON), "slot weekend");
-        eq("night", Engine.slot(WED_11PM), "slot night");
-        eq("peak", Engine.slot(WED_8AM), "slot peak");
-        eq("", Engine.slot(WED_NOON), "slot none");
-        eq(120.0, Engine.eff(new Fake().set("fare", 120).set("tp_night_fare", ""), "fare", 0, WED_11PM), "blank override falls back");
-
-        // verdict and distance text
-        eq(2, Engine.verdict(8, 8), "verdict worth it");
-        eq(1, Engine.verdict(6, 8), "verdict average at 75%");
-        eq(0, Engine.verdict(5.9, 8), "verdict low");
+        // money
+        Fake money = new Fake().set("petrol", 90).set("mile_Bike", 45).set("mile_Car", 15);
+        eq(2.0, Engine.costPerKm(money, "Bike"), "bike fuel per km");
+        eq(6.0, Engine.costPerKm(money, "Car"), "car fuel per km");
+        eq(105.0 / 25.0, Engine.costPerKm(new Fake(), "Auto"), "default petrol and mileage");
+        eq(0.0, Engine.costPerKm(new Fake().set("mile_Bike", 0), "Bike"), "no mileage, no division by zero");
+        eq(10.0, Engine.perKm(100, 2.0, 8.0), "per km");
         eq(Double.NaN, Engine.perKm(100, null, null), "no distance");
-        eq("1.25 km", Engine.fmtDist(new Fake(), 1.25), "km text");
-        eq("1250 m", Engine.fmtDist(new Fake().set("dist_unit", "m"), 1.25), "metre text");
+
+        // rating against the rider's minimum per km (8 when none is set)
+        eq(6.0, Engine.target(new Fake().set("perkm", 6)), "target is the minimum");
+        eq(8.0, Engine.target(new Fake()), "default target");
+        eq(2, Engine.verdict(8, 8), "worth it");
+        eq(1, Engine.verdict(6, 8), "average at 75%");
+        eq(0, Engine.verdict(5.9, 8), "low");
+
+        // text
+        eq("1.25 km", Engine.fmtDist(1.25), "km text");
+        eq("3 km", Engine.fmtDist(3), "whole km text");
+        eq("30", Engine.n(30), "whole number");
+        eq("6.5", Engine.n(6.5), "one decimal");
+        eq("", Engine.summary(new Fake()), "no rule, no summary");
+        eq("\u2265 \u20B930, pickup \u2264 3 km, drop \u2264 15 km, \u2265 \u20B96/km", Engine.summary(all), "summary");
+        eq("pickup \u2264 2 km", Engine.summary(new Fake().set("dist", 2)), "partial summary");
 
         System.out.println("Engine OK (" + checks + " checks)");
     }

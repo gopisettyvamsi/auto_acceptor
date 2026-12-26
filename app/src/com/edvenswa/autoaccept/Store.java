@@ -11,7 +11,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Every ride offer the driver saw, accepted or not, kept on the phone for the forecasts and "what if" tests.
+ * Every ride offer the rider saw, accepted or not, kept on the phone.
  * Rides, expenses and settings stay where they were (SharedPreferences); only this new, larger log lives in SQLite.
  * Writes run on one background thread and never throw, so a database problem can never get in the way of accepting a ride.
  */
@@ -81,12 +81,12 @@ final class Store extends SQLiteOpenHelper {
     }
 
     /** The newest offers first. Call from a background thread. */
-    List<Intel.Offer> recent(int limit) {
-        List<Intel.Offer> out = new ArrayList<>();
+    List<Offer> recent(int limit) {
+        List<Offer> out = new ArrayList<>();
         try (Cursor c = getReadableDatabase().rawQuery("SELECT ts, fare, pickup, drop_km, mins, type, reason, accepted FROM offers ORDER BY ts DESC LIMIT ?",
                 new String[]{String.valueOf(limit)})) {
             while (c.moveToNext())
-                out.add(new Intel.Offer(c.getLong(0), c.getDouble(1), c.isNull(2) ? null : c.getDouble(2), c.isNull(3) ? null : c.getDouble(3),
+                out.add(new Offer(c.getLong(0), c.getDouble(1), c.isNull(2) ? null : c.getDouble(2), c.isNull(3) ? null : c.getDouble(3),
                     c.isNull(4) ? -1 : c.getInt(4), c.getString(5) == null ? "Bike" : c.getString(5), c.getString(6), c.getInt(7) == 1));
         } catch (Exception e) { Diag.err("db:empty-list-the-screens-s", e); }
         return out;

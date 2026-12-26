@@ -20,7 +20,8 @@ public final class InsightsView extends View {
     private String title = "", note = "", picked = "";
     private boolean asLine;
     private int sel = -1;
-    private float min, max;
+    public static boolean animate = true; // set from the system "Remove animations" setting
+    private float min, max, grow = 1f;
 
     /** Colours come from the app theme: bars, negative bars, axis line, text and the selected bar. */
     public InsightsView(Context c, int barColor, int negColor, int axisColor, int textColor, int selColor) {
@@ -46,6 +47,13 @@ public final class InsightsView extends View {
         if (!any) vals = new float[0];
         describe();
         requestLayout(); invalidate();
+        if (!asLine && animate && vals.length > 0) { // bars grow from zero
+            grow = 0f;
+            android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(0f, 1f);
+            a.setDuration(260); a.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
+            a.addUpdateListener(x -> { grow = (Float) x.getAnimatedValue(); invalidate(); });
+            a.start();
+        } else grow = 1f;
     }
 
     private void describe() {
@@ -84,7 +92,8 @@ public final class InsightsView extends View {
             } else {
                 fill.setColor(i == sel ? selColor : vals[i] < 0 ? negColor : barColor);
                 float half = Math.max(1, slot * 0.35f);
-                c.drawRect(cx - half, Math.min(y, zero), cx + half, Math.max(y, zero), fill);
+                float yy = zero + (y - zero) * grow, rad = Math.min(4 * dp, half);
+                c.drawRoundRect(cx - half, Math.min(yy, zero), cx + half, Math.max(yy, zero), rad, rad, fill);
             }
         }
         if (sel >= 0) { text.setTextAlign(Paint.Align.LEFT); text.setColor(textColor); c.drawText(picked, left, 11 * dp, text); }

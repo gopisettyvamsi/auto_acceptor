@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Reproduces the crash: an old build saved "chip_pos" as text ("bottom"); the current build reads it as a number.
+ * Reproduces the crash: an old build saved "text_scale" as text ("big"); the current build reads it as a number.
  *
  * Run: javac -encoding UTF-8 -cp "$ANDROID_JAR" -d out app/src/com/edvenswa/autoaccept/PrefsGuard.java test/PrefsGuardCheck.java
  *      java -ea -cp "out:$ANDROID_JAR" com.edvenswa.autoaccept.PrefsGuardCheck
@@ -46,31 +46,31 @@ public class PrefsGuardCheck {
     public static void main(String[] args) {
         // the bug, as it was on the phone
         Fake sp = new Fake();
-        sp.m.put("chip_pos", "bottom");
+        sp.m.put("text_scale", "big");
         boolean crashed = false;
-        try { sp.getInt("chip_pos", 0); } catch (ClassCastException ex) { crashed = true; }
+        try { sp.getInt("text_scale", 0); } catch (ClassCastException ex) { crashed = true; }
         assert crashed : "the fake must reproduce the crash";
 
         // the guarded read survives and falls back to the default
-        assert PrefsGuard.getInt(sp, "chip_pos", 0) == 0 : "guarded read returns the default";
-        assert !sp.m.containsKey("chip_pos") : "the bad value is removed";
+        assert PrefsGuard.getInt(sp, "text_scale", 0) == 0 : "guarded read returns the default";
+        assert !sp.m.containsKey("text_scale") : "the bad value is removed";
 
         // startup repair: wrong types removed, right types and unknown keys untouched
         Fake s2 = new Fake();
-        s2.m.put("chip_pos", "top");          // text where a number is expected
-        s2.m.put("speak", "yes");             // text where a number is expected
-        s2.m.put("flash", 1);                 // number where a boolean is expected
-        s2.m.put("chip_style", 2);            // fine
+        s2.m.put("text_scale", "top");          // text where a number is expected
+        s2.m.put("bx", "left");              // text where a number is expected
+        s2.m.put("alert", 1);                 // number where a boolean is expected
+        s2.m.put("by", 2);                    // fine
         s2.m.put("on", true);                 // fine
         s2.m.put("fare", "40");               // a text setting by design
-        s2.m.put("chip_dx", 12);              // leftover from an old build, not checked
+        s2.m.put("chip_dx", 12);              // leftover from an old build or a removed feature, not checked
         PrefsGuard.sanitize(s2);
-        assert !s2.m.containsKey("chip_pos") && !s2.m.containsKey("speak") && !s2.m.containsKey("flash") : "wrong types removed";
-        assert (Integer) s2.m.get("chip_style") == 2 && (Boolean) s2.m.get("on") && "40".equals(s2.m.get("fare")) : "good values kept";
+        assert !s2.m.containsKey("text_scale") && !s2.m.containsKey("bx") && !s2.m.containsKey("alert") : "wrong types removed";
+        assert (Integer) s2.m.get("by") == 2 && (Boolean) s2.m.get("on") && "40".equals(s2.m.get("fare")) : "good values kept";
         assert s2.m.containsKey("chip_dx") : "unknown keys are left alone";
 
         // after the repair every read works
-        assert PrefsGuard.getInt(s2, "chip_pos", 0) == 0 && PrefsGuard.getInt(s2, "chip_style", 1) == 2;
+        assert PrefsGuard.getInt(s2, "text_scale", 0) == 0 && PrefsGuard.getInt(s2, "by", 1) == 2;
         System.out.println("PrefsGuard OK");
     }
 }

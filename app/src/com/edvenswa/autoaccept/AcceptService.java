@@ -29,11 +29,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Vibrator;
-import android.speech.tts.TextToSpeech;
-import android.text.SpannableStringBuilder;
 import android.text.TextUtils;
-import android.text.style.RelativeSizeSpan;
-import android.text.style.StyleSpan;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -58,17 +54,13 @@ import java.util.regex.Pattern;
 
 public class AcceptService extends AccessibilityService {
     static final String ACTION_TOGGLE = "com.edvenswa.autoaccept.TOGGLE";
-    static final int[] CHIP_BG = {0xFFB3261E, 0xFFB26A00, 0xFF1E8E4E}; // low, average, worth it
-    static final int[] CHIP_FG = {Color.WHITE, Color.WHITE, Color.WHITE};
+    static final int[] CHIP_BG = {0xFFB3261E, 0xFF9A5B00, 0xFF0F6B4F}; // low, average, worth it: solid fills, white text
     static final String[] CHIP_NAME = {"Low", "Average", "Worth it"};
 
     static {
         I18n.a("Pickup %s is farther than your limit of %s", "पिकअप %s आपकी सीमा %s से अधिक दूर है", "పిక్‌అప్ %s మీ పరిమితి %s కంటే ఎక్కువ దూరం");
         I18n.a("Drop %s is farther than your limit of %s", "ड्रॉप %s आपकी सीमा %s से अधिक दूर है", "డ్రాప్ %s మీ పరిమితి %s కంటే ఎక్కువ దూరం");
         I18n.a("Drop distance not shown, so it can't be checked", "ड्रॉप दूरी नहीं दिखी, इसलिए जाँच नहीं हो सकती", "డ్రాప్ దూరం చూపలేదు, అందువల్ల తనిఖీ చేయలేము");
-        I18n.a("Drop is outside your Go To areas", "ड्रॉप आपके गो टू इलाकों से बाहर है", "డ్రాప్ మీ గో టు ప్రాంతాల వెలుపల ఉంది");
-        I18n.a("Ride is outside your Stay In areas", "राइड आपके स्टे इन इलाकों से बाहर है", "రైడ్ మీ స్టే ఇన్ ప్రాంతాల వెలుపల ఉంది");
-        I18n.a("Ride is outside your Go To and Stay In areas", "राइड आपके गो टू और स्टे इन इलाकों से बाहर है", "రైడ్ మీ గో టు, స్టే ఇన్ ప్రాంతాల వెలుపల ఉంది");
         I18n.a("No distance", "दूरी नहीं", "దూరం లేదు");
         I18n.a("Keep", "बचत", "మిగులు");
         I18n.a("Ride accepted", "राइड स्वीकार की गई", "రైడ్ అంగీకరించబడింది");
@@ -78,8 +70,6 @@ public class AcceptService extends AccessibilityService {
         I18n.a("min", "मिनट", "నిమిషాలు");
         I18n.a("Navigate to drop", "ड्रॉप तक नेविगेट करें", "డ్రాప్‌కు నావిగేట్ చేయండి");
         I18n.a("OK", "ठीक है", "సరే");
-        I18n.a("Sample pickup street, Gachibowli", "नमूना पिकअप सड़क, गचिबोवली", "నమూనా పికప్ వీధి, గచ్చిబొవ్లి");
-        I18n.a("Sample drop point, Hitech City", "नमूना ड्रॉप पॉइंट, हाइटेक सिटी", "నమూనా డ్రాప్ పాయింట్, హైటెక్ సిటీ");
     }
 
     static volatile AcceptService instance;
@@ -89,13 +79,10 @@ public class AcceptService extends AccessibilityService {
 
     /** One ride request card on the driver app's screen. */
     static class Card { // one ride request card on the driver app's screen
-        AccessibilityNodeInfo accept, node, reject;
+        AccessibilityNodeInfo accept, node;
         Rect acceptBounds = new Rect(), fareBounds = new Rect(), distBounds = new Rect();
         String text = "", pickupAddr = "", dropAddr = "", type = "Bike", key = "", reason;
-        boolean hold;  // waiting for the address lookup of an avoided area
         double fare, base, bonus, perKm, dist, fuel; // fare = base + any extra the customer added
-        int rank;      // 2 = matches Go To, 1 = matches Stay In, 0 = neither
-        String tag = "";
         String status = "";      // why this ride is or is not being auto-accepted, shown on its chip
         boolean statusGood;
         Double pickup, drop;
@@ -121,7 +108,7 @@ public class AcceptService extends AccessibilityService {
     final List<int[]> chipBase = new ArrayList<>(); // per chip: x, y beside the fare, fare height, pickup-row top, pickup-row height
     final Map<String, int[]> drag = new HashMap<>(); // offset of a chip the driver dragged; only for the offer on screen, never saved
     LinearLayout tripView;
-    int pBg, pFg, pSub, pLine, pAcc; // trip popup colours, set from the theme each time it opens
+    int pBg, pFg, pSub, pLine, pAcc, pOn; // trip popup colours, set from the theme each time it opens
     ImageView bubble;
     WindowManager.LayoutParams bubbleLp;
 
@@ -137,7 +124,6 @@ public class AcceptService extends AccessibilityService {
         if ("on".equals(k) || "notif".equals(k) || "lang".equals(k)) refreshNote();
         if ("on".equals(k)) {
             updateBubbleRing();
-            if (s.getBoolean("voice", false)) say(s, lang -> I18n.tl(lang, s.getBoolean("on", false) ? "Auto-accept is on" : "Auto-accept is paused"));
         }
         if ("bubble".equals(k) && !s.getBoolean("bubble", true)) removeBubble();
         if ("run".equals(k)) {
@@ -279,18 +265,15 @@ public class AcceptService extends AccessibilityService {
         IntentFilter f = new IntentFilter(ACTION_TOGGLE);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(toggleRcv, f, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(toggleRcv, f);
-        prefs().edit().remove("chip_dx").remove("chip_dy").apply(); // older builds saved one drag offset for every chip
         prefs().registerOnSharedPreferenceChangeListener(prefL);
         closeStaleSession(prefs());
         appSweep.run(); // a phone restart or a killed app: sessions end when the app was last seen
         refreshNote();
-        MainActivity.scheduleSummary(this);
     }
 
     @Override public boolean onUnbind(Intent i) {
         connected = false; instance = null;
-        removeChips(); removeBubble(); removeTrip(); removeFlash();
-        releaseSpeech();
+        removeChips(); removeBubble(); removeTrip();
         try { unregisterReceiver(toggleRcv); } catch (RuntimeException ex) { Diag.err("svc:not-registered", ex); }
         prefs().unregisterOnSharedPreferenceChangeListener(prefL);
         logSession(prefs(), false); // service stopped: the session ends here
@@ -336,10 +319,9 @@ public class AcceptService extends AccessibilityService {
                 && !pkg.startsWith("com.android.systemui") && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) removeBubble();
         }
         if (watched && !pkg.equals(getPackageName())) { checkDuty(pkg); noteDriverActive(sp); trackApp(sp, pkg); }
-        boolean auto = sp.getBoolean("on", false), showChip = sp.getBoolean("chip", true), reject = sp.getBoolean("reject", false);
-        boolean trip = sp.getBoolean("trip", true);
+        boolean auto = sp.getBoolean("on", false), showChip = sp.getBoolean("chip", true);
         // rides are logged whatever the switches say, so a watched driver app is always read (chips only show if enabled)
-        if (!watched) { if (!auto && !showChip && !reject && !trip) removeChips(); return; }
+        if (!watched) { if (!auto && !showChip) removeChips(); return; }
         if (e.getEventType() == AccessibilityEvent.TYPE_VIEW_CLICKED) { onClick(e, sp, pkg); return; }
         // throttle bursts of events, but always process the final one so the chip never shows a previous order
         if (System.currentTimeMillis() - lastRun < 150) { trailPkg = pkg; h.removeCallbacks(trail); h.postDelayed(trail, 180); return; }
@@ -365,7 +347,7 @@ public class AcceptService extends AccessibilityService {
 
     /** The response delay the driver set, kept inside the allowed minimum and maximum (also settings). */
     static long delayMs(SharedPreferences sp) {
-        return Guards.delayMs(MainActivity.pref(sp, "delay", 1500), MainActivity.pref(sp, "delay_min", 500), MainActivity.pref(sp, "delay_max", 5000));
+        return Guards.delayMs(Engine.pref(sp, "delay", 1500), Engine.pref(sp, "delay_min", 500), Engine.pref(sp, "delay_max", 5000));
     }
 
     // ---- when auto-accept holds off: low battery, no network, a trip in progress
@@ -380,7 +362,7 @@ public class AcceptService extends AccessibilityService {
                 charging = b.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0;
             }
         }
-        double minBat = MainActivity.pref(sp, "min_battery", 0);
+        double minBat = Engine.pref(sp, "min_battery", 0);
         boolean needNet = sp.getBoolean("need_network", false);
         boolean online = true;
         if (needNet) {
@@ -390,9 +372,9 @@ public class AcceptService extends AccessibilityService {
                 online = nc != null && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
             } catch (RuntimeException e) { Diag.err("svc:network-state", e); }
         }
-        long hold = (long) (MainActivity.pref(sp, "trip_hold", 0) * 60000);
+        long hold = (long) (Engine.pref(sp, "trip_hold", 0) * 60000);
         switch (Guards.check(batteryPct, charging, minBat, online, needNet, lastAcceptMs < 0 ? -1 : now - lastAcceptMs, hold)) {
-            case Guards.BATTERY: return String.format(Locale.US, I18n.t(sp, "Battery is at %s%%, below your limit of %s%%"), String.valueOf(batteryPct), MainActivity.n(minBat));
+            case Guards.BATTERY: return String.format(Locale.US, I18n.t(sp, "Battery is at %s%%, below your limit of %s%%"), String.valueOf(batteryPct), Engine.n(minBat));
             case Guards.NETWORK: return I18n.t(sp, "No internet connection");
             case Guards.TRIP: return I18n.t(sp, "A ride was accepted a moment ago. Waiting for the trip to finish");
             default: return null;
@@ -422,8 +404,7 @@ public class AcceptService extends AccessibilityService {
         long now = System.currentTimeMillis();
         String guard = sp.getBoolean("on", false) ? guardReason(sp, now) : null; // why auto-accept holds off right now, shown on the status card
         if (!java.util.Objects.equals(guard == null ? "" : guard, sp.getString("guard", ""))) sp.edit().putString("guard", guard == null ? "" : guard).apply();
-        boolean auto = sp.getBoolean("on", false) && guard == null, showChip = sp.getBoolean("chip", true), reject = sp.getBoolean("reject", false);
-        boolean trip = sp.getBoolean("trip", true);
+        boolean auto = sp.getBoolean("on", false) && guard == null, showChip = sp.getBoolean("chip", true);
         lastRun = now;
         h.removeCallbacks(trail);
 
@@ -446,14 +427,14 @@ public class AcceptService extends AccessibilityService {
 
         // read each ride card by where its text sits on screen, so several cards (and cards whose Accept is hidden) all work
         StringBuilder text = new StringBuilder(), dump = new StringBuilder();
-        List<AccessibilityNodeInfo> accepts = new ArrayList<>(), rejects = new ArrayList<>();
-        for (AccessibilityNodeInfo r : roots) { collect(r, text, dump); findAll(r, Profile.cur.accept, accepts); findAll(r, Profile.cur.reject, rejects); }
-        List<Card> cards = readCards(roots, accepts, rejects);
+        List<AccessibilityNodeInfo> accepts = new ArrayList<>();
+        for (AccessibilityNodeInfo r : roots) { collect(r, text, dump); findAll(r, Profile.cur.accept, accepts); }
+        List<Card> cards = readCards(roots, accepts);
         if (cards.isEmpty()) cards = cardsFromButtons(accepts, sp);
         lastCards = cards;
 
         if (cards.isEmpty()) {
-            alerted.clear(); skipped.clear(); offered.clear(); firstSeen.clear();
+            alerted.clear(); skipped.clear(); offered.clear();
             h.removeCallbacks(tick);
             removeChips();
             saveDump(sp, "pkg=" + pkg + "\nresult=no ride request on screen\n\n" + dump);
@@ -461,38 +442,15 @@ public class AcceptService extends AccessibilityService {
         }
 
         StringBuilder summary = new StringBuilder();
-        refreshAway(sp);
-        breakReminder(sp);
-        // Go To / Stay In: the driver's own priority rules, matched against the addresses on the card
-        boolean goOn = sp.getBoolean("goto_on", false), stayOn = sp.getBoolean("stay_on", false);
-        boolean strictGo = goOn && sp.getBoolean("goto_strict", false), strictStay = stayOn && sp.getBoolean("stay_strict", false);
-        String goAreas = sp.getString("goto_areas", ""), stayAreas = sp.getString("stay_areas", "");
-        List<Avoid.Zone> avoidZones = Avoid.parse(sp.getString("avoid", ""));
-        boolean avoidPick = sp.getBoolean("avoid_pick", true), avoidDrop = sp.getBoolean("avoid_drop", true);
         for (Card c : cards) {
             double dist = (c.pickup == null ? 0 : c.pickup) + (c.drop == null ? 0 : c.drop);
             c.type = MainActivity.rideType(sp, c.text);
-            c.perKm = MainActivity.perKm(c.fare, c.pickup, c.drop);
+            c.perKm = Engine.perKm(c.fare, c.pickup, c.drop);
             c.dist = dist;
-            c.fuel = MainActivity.costPerKm(sp, c.type) * dist;
-            c.verdict = Double.isNaN(c.perKm) ? -1 : MainActivity.verdict(c.perKm, MainActivity.targetFor(sp, c.type));
+            c.fuel = Engine.costPerKm(sp, c.type) * dist;
+            c.verdict = Double.isNaN(c.perKm) ? -1 : Engine.verdict(c.perKm, Engine.target(sp));
             c.key = c.fare + "|" + c.pickup + "|" + c.drop;
-            c.reason = auto ? decide(sp, c.fare, c.pickup, c.drop, c.mins, c.type) : null;
-            boolean go = goOn && AreaMatch.hasAny(c.dropAddr, goAreas);
-            boolean stay = stayOn && AreaMatch.hasAny(c.pickupAddr, stayAreas) && AreaMatch.hasAny(c.dropAddr, stayAreas);
-            c.rank = go ? 2 : stay ? 1 : 0;
-            c.tag = go ? "Go To" : stay ? "Stay In" : "";
-            if (auto && c.reason == null && (strictGo || strictStay) && !((strictGo && go) || (strictStay && stay)))
-                c.reason = I18n.t(sp, strictGo && strictStay ? "Ride is outside your Go To and Stay In areas"
-                    : strictGo ? "Drop is outside your Go To areas" : "Ride is outside your Stay In areas");
-            if (!avoidZones.isEmpty()) { // areas picked on the map: "" = still looking the address up, a name = inside that area
-                String av = avoidCheck(c, avoidZones, avoidPick, avoidDrop, now);
-                if (av != null && av.isEmpty()) c.hold = true;
-                else if (av != null) {
-                    c.tag = "Avoid"; c.rank = 0;
-                    if (auto && c.reason == null) c.reason = I18n.t(sp, "In an area you avoid") + ": " + av;
-                }
-            }
+            c.reason = auto ? Engine.decide(sp, c.fare, c.pickup, c.drop) : null;
             summary.append("card fare=").append(c.fare).append(" pickup=").append(c.pickup).append(" drop=").append(c.drop)
                 .append(" mins=").append(c.mins).append(" type=").append(c.type)
                 .append(" reason=").append(c.reason).append('\n');
@@ -501,21 +459,20 @@ public class AcceptService extends AccessibilityService {
 
         // which card auto-accept takes, and a plain-language status for every card (shown on its chip)
         Card pick = null;
-        boolean cooling = auto && now - lastClick < MainActivity.pref(sp, "cool", 4) * 1000;
+        boolean cooling = auto && now - lastClick < Engine.pref(sp, "cool", 4) * 1000;
         if (auto && !cooling)
             for (Card c : cards)
-                if (c.accept != null && c.reason == null && !c.hold && !recentlyAccepted(c.key, now) && (pick == null || better(c, pick, PrefsGuard.getInt(sp, "sort", 0)))) pick = c;
+                if (c.accept != null && c.reason == null && !recentlyAccepted(c.key, now) && (pick == null || nearer(c, pick))) pick = c;
         for (Card c : cards) {
             boolean pending = c.key.equals(pendingKey) && now < pendingUntil; // chosen already, waiting out the response delay
             c.statusGood = c == pick || pending;
             if (!auto) c.status = guard != null ? guard : I18n.t(sp, "Auto-accept is paused");
-            else if (c == pick || pending) c.status = I18n.t(sp, "Accepting this ride") + (c.dist > 0 ? "  ·  " + I18n.t(sp, "Score") + " " + MainActivity.score(sp, c.fare, c.dist, c.type) : "");
+            else if (c == pick || pending) c.status = I18n.t(sp, "Accepting this ride");
             else if (recentlyAccepted(c.key, now)) c.status = I18n.t(sp, "Already accepted");
             else if (c.reason != null) c.status = c.reason;
-            else if (c.hold) c.status = I18n.t(sp, "Checking the area");
             else if (c.accept == null) c.status = I18n.t(sp, "Accept button not visible");
             else if (cooling) c.status = I18n.t(sp, "Waiting after the last accept");
-            else c.status = I18n.t(sp, "Another ride has priority");
+            else c.status = I18n.t(sp, "A nearer ride goes first");
         }
 
         if (showChip) showChips(cards); else removeChips();
@@ -539,111 +496,17 @@ public class AcceptService extends AccessibilityService {
             lastClick = now; lastAcceptMs = now; autoTapUntil = now + delay + 2500;
             pendingKey = chosen.key; pendingUntil = now + delay + 1500;
             acceptedAt.put(chosen.key, now);
-            if (!pkg.equals(getPackageName())) { MainActivity.addRide(sp, pkg, chosen); geocodePickup(sp, chosen.pickupAddr, chosen.fare); }
+            if (!pkg.equals(getPackageName())) MainActivity.addRide(sp, pkg, chosen);
             try { Store.get(this).markAccepted(chosen.key); } catch (Exception ex) { Diag.err("svc:optional", ex); }
             refreshApp(sp, pkg, now);
             h.postDelayed(() -> tap(chosen.accept), delay);
-            if (trip) h.postDelayed(() -> showTrip(chosen), delay + 700);
-        } else if (reject && now - lastClick >= 4000) {
-            // optional: decline a card rated Low (only when nothing was accepted)
-            for (Card c : cards) {
-                if (c.verdict != 0) continue;
-                if (c.reject != null) {
-                    final AccessibilityNodeInfo rj = c.reject;
-                    lastClick = now;
-                    MainActivity.addSkip(sp, I18n.t(sp, "Declined: rated Low"), c.fare);
-                    h.postDelayed(() -> tap(rj), delayMs(sp));
-                    break;
-                }
-            }
+            h.postDelayed(() -> showTrip(chosen), delay + 700);
         }
-    }
-
-    // ---- areas to avoid (picked on the map)
-    // Decision order: area name in the address (instant, offline) -> remembered coordinates (GeoCache, survives restarts) -> a
-    // short hold while one background lookup runs. A slow or failed lookup never blocks the decision for longer than avoid_wait_ms.
-    GeoCache geo;
-    final Set<String> geoPending = new HashSet<>();   // normalised addresses being looked up (main thread only)
-    final Map<String, Long> firstSeen = new HashMap<>();
-    long geoFailUntil;                                // after a failed lookup (no network...) stop asking until then
-    volatile long geoLastEnd;                         // when the last lookup finished, for the gap between lookups
-    java.util.concurrent.ThreadPoolExecutor geoPool;  // one worker: lookups run one after another
-
-    GeoCache geoCache(SharedPreferences sp, long now) {
-        if (geo == null) {
-            geo = new GeoCache((int) Math.min(2000, MainActivity.pref(sp, "geo_cache_max", 500)),
-                (long) (MainActivity.pref(sp, "geo_cache_days", 30) * 86_400_000d), (long) (MainActivity.pref(sp, "geo_miss_min", 30) * 60_000d));
-            geo.load(sp.getString("geo_cache", ""), now);
-        }
-        return geo;
-    }
-
-    /** null = not in an avoided area, "" = the address is still being looked up (hold briefly), otherwise the name of the area it is in. */
-    String avoidCheck(Card c, List<Avoid.Zone> zs, boolean pick, boolean drop, long now) {
-        SharedPreferences sp = prefs();
-        long wait = (long) Math.max(0, Math.min(3000, MainActivity.pref(sp, "avoid_wait_ms", 800)));
-        GeoCache gc = geoCache(sp, System.currentTimeMillis());
-        boolean unknown = false;
-        for (String addr : new String[]{pick ? c.pickupAddr : null, drop ? c.dropAddr : null}) {
-            if (addr == null || addr.trim().length() < 4) continue;
-            String byName = Avoid.nameHit(zs, addr); // instant, works offline
-            if (byName != null) return byName;
-            double[] co = gc.get(addr, System.currentTimeMillis());
-            if (co == null) { if (lookup(sp, addr)) unknown = true; }
-            else if (co.length == 2) { String hit = Avoid.hit(zs, co[0], co[1]); if (hit != null) return hit; }
-        }
-        if (!unknown || wait == 0) return null; // nothing to wait for: decided by name only
-        Long t0 = firstSeen.get(c.key);
-        if (t0 == null) { if (firstSeen.size() > 200) firstSeen.clear(); firstSeen.put(c.key, now); return ""; }
-        return now - t0 < wait ? "" : null;
-    }
-
-    /** Starts one background lookup unless it is cached, already running, rate limited or pointless. True = an answer is on its way. */
-    boolean lookup(SharedPreferences sp, final String addr) {
-        final String key = GeoCache.norm(addr);
-        if (key.isEmpty() || !android.location.Geocoder.isPresent()) return false;
-        if (geoPending.contains(key)) return true;
-        long nowMs = System.currentTimeMillis();
-        if (nowMs < geoFailUntil || geoPending.size() >= 6) return false;
-        geoPending.add(key);
-        final long gap = (long) Math.max(0, Math.min(10_000, MainActivity.pref(sp, "geo_gap_ms", 400)));
-        final long failMs = (long) (Math.max(0, MainActivity.pref(sp, "geo_fail_s", 60)) * 1000);
-        final android.location.Location near = lastLocation(this);
-        if (geoPool == null) {
-            geoPool = new java.util.concurrent.ThreadPoolExecutor(1, 1, 30, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<Runnable>());
-            geoPool.allowCoreThreadTimeOut(true);
-        }
-        geoPool.execute(() -> {
-            double[] found = null; // null = the lookup itself failed (no network, no service); empty = it worked and found nothing
-            try {
-                long idle = geoLastEnd + gap - android.os.SystemClock.elapsedRealtime();
-                if (idle > 0 && idle <= gap) Thread.sleep(idle);
-                android.location.Geocoder g = new android.location.Geocoder(this, Locale.getDefault());
-                List<android.location.Address> r = near == null ? g.getFromLocationName(addr, 1)
-                    : g.getFromLocationName(addr, 1, near.getLatitude() - 0.5, near.getLongitude() - 0.5, near.getLatitude() + 0.5, near.getLongitude() + 0.5);
-                found = r != null && !r.isEmpty() ? new double[]{r.get(0).getLatitude(), r.get(0).getLongitude()} : new double[0];
-            } catch (Exception e) { Diag.err("svc:geocode", e); }
-            geoLastEnd = android.os.SystemClock.elapsedRealtime();
-            final double[] result = found;
-            h.post(() -> {
-                geoPending.remove(key);
-                long t = System.currentTimeMillis();
-                if (result == null) { geoFailUntil = t + failMs; return; }
-                GeoCache gc = geoCache(prefs(), t);
-                if (result.length == 2) gc.put(addr, result[0], result[1], t); else gc.putMiss(addr, t);
-                prefs().edit().putString("geo_cache", gc.save()).apply();
-            });
-        });
-        return true;
     }
 
     static String shorten(String s) { return s.length() > 90 ? s.substring(0, 90) + "\u2026" : s; }
 
-    /** Go To beats Stay In beats neither; ties follow the driver's sort choice, then the nearest pickup. */
-    static boolean better(Card a, Card b, int sort) {
-        return RideOrder.better(a.rank, a.perKm, a.fare, a.fare - a.fuel, a.pickup, b.rank, b.perKm, b.fare, b.fare - b.fuel, b.pickup, sort);
-    }
-
+    /** When two rides qualify, the one with the nearer pickup goes first. */
     static boolean nearer(Card a, Card b) {
         return (a.pickup == null ? 1e9 : a.pickup) < (b.pickup == null ? 1e9 : b.pickup);
     }
@@ -678,17 +541,17 @@ public class AcceptService extends AccessibilityService {
         if (recentlyAccepted(hit.key, now)) return; // already saved
         acceptedAt.put(hit.key, now);
         lastAcceptMs = now;
-        if (!pkg.equals(getPackageName())) { MainActivity.addRide(sp, pkg, hit); geocodePickup(sp, hit.pickupAddr, hit.fare); }
+        if (!pkg.equals(getPackageName())) MainActivity.addRide(sp, pkg, hit);
         try { Store.get(this).markAccepted(hit.key); } catch (Exception ex) { Diag.err("svc:optional", ex); }
         refreshApp(sp, pkg, now);
-        if (sp.getBoolean("trip", true)) showTrip(hit);
+        showTrip(hit);
     }
 
     // =====================================================================
     // reading the cards
     // =====================================================================
-    /** Reads every ride card on screen by where its text sits (see CardLayout); each card gets its own Accept and Reject. */
-    List<Card> readCards(List<AccessibilityNodeInfo> roots, List<AccessibilityNodeInfo> accepts, List<AccessibilityNodeInfo> rejects) {
+    /** Reads every ride card on screen by where its text sits (see CardLayout); each card gets its own Accept. */
+    List<Card> readCards(List<AccessibilityNodeInfo> roots, List<AccessibilityNodeInfo> accepts) {
         List<CardLayout.Box> boxes = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (AccessibilityNodeInfo r : roots) addBoxes(r, boxes, seen);
@@ -706,7 +569,6 @@ public class AcceptService extends AccessibilityService {
             if (rg.dist1 != null) c.distBounds.set(rg.dist1.left, rg.dist1.top, rg.dist1.right, rg.dist1.bottom);
             c.accept = firstIn(accepts, rg.start, rg.end); // may be null when the app hides this card's button
             if (c.accept != null) c.accept.getBoundsInScreen(c.acceptBounds);
-            c.reject = firstIn(rejects, rg.start, rg.end);
             out.add(c);
         }
         return out;
@@ -896,7 +758,6 @@ public class AcceptService extends AccessibilityService {
     void relayoutChips(DisplayMetrics dm) {
         float d = density();
         int margin = (int) (8 * d), gap = (int) (8 * d);
-        int pos = PrefsGuard.getInt(prefs(), "chip_pos", 0); // 0 automatic (beside the fare when it fits), 1 always beside the distance
         for (int i = 0; i < chips.size(); i++) {
             ChipView t = chips.get(i);
             WindowManager.LayoutParams lp = (WindowManager.LayoutParams) t.getLayoutParams();
@@ -904,7 +765,7 @@ public class AcceptService extends AccessibilityService {
             int bx = b[0], by = b[1], w, hh;
 
             int[] nat = t.naturalSize();
-            boolean besideFare = pos == 0 && bx + nat[0] <= dm.widthPixels - margin;
+            boolean besideFare = bx + nat[0] <= dm.widthPixels - margin;
             boolean hasRow = b[3] >= 0;
             if (besideFare || !hasRow) {
                 int availW = dm.widthPixels - margin - bx;
@@ -931,16 +792,6 @@ public class AcceptService extends AccessibilityService {
         }
     }
 
-    /** Tap on a chip: move every chip to the next position. A switch for drivers who cannot drag. */
-    void cyclePosition() {
-        SharedPreferences sp = prefs();
-        int p = (Math.min(1, PrefsGuard.getInt(sp, "chip_pos", 0)) + 1) % 2;
-        sp.edit().putInt("chip_pos", p).apply();
-        drag.clear();
-        relayoutChips(getResources().getDisplayMetrics());
-        Toast.makeText(this, I18n.t(sp, new String[]{"Automatic", "Beside the distance"}[p]), Toast.LENGTH_SHORT).show();
-    }
-
     ChipView newChip() {
         ChipView t = new ChipView(this, logo());
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
@@ -949,7 +800,7 @@ public class AcceptService extends AccessibilityService {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.START;
-        // drag a chip to move that chip only (lasts while this offer is on screen); a plain tap moves all chips to the next position
+        // drag a chip to move that chip only (lasts while this offer is on screen)
         t.setOnTouchListener(new View.OnTouchListener() {
             float sx, sy; int ox, oy; boolean moved;
             @Override public boolean onTouch(View v, MotionEvent ev) {
@@ -969,19 +820,38 @@ public class AcceptService extends AccessibilityService {
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
-                        if (!moved) cyclePosition();
                         return true;
                 }
                 return false;
             }
         });
         wm().addView(t, lp);
+        fadeIn(t);
         return t;
     }
 
-    void removeChipView(View t) {
-        try { wm().removeView(t); } catch (RuntimeException ex) { Diag.err("svc:already-gone", ex); }
+    /** Overlays fade in and out over 150 ms, unless the system "Remove animations" setting is on. */
+    boolean animating() {
+        try { return android.provider.Settings.Global.getFloat(getContentResolver(), android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f; }
+        catch (RuntimeException e) { return true; }
     }
+
+    void fadeIn(View v) {
+        if (!animating()) return;
+        v.setAlpha(0f);
+        v.animate().alpha(1f).setDuration(150).start();
+    }
+
+    void dropView(final View v) {
+        try { wm().removeView(v); } catch (RuntimeException ex) { Diag.err("svc:already-gone", ex); }
+    }
+
+    void fadeRemove(final View v) {
+        if (!animating() || !v.isAttachedToWindow()) { dropView(v); return; }
+        v.animate().alpha(0f).setDuration(150).withEndAction(() -> dropView(v)).start();
+    }
+
+    void removeChipView(View t) { fadeRemove(t); }
 
     void removeChips() {
         h.removeCallbacks(hideChips);
@@ -993,42 +863,11 @@ public class AcceptService extends AccessibilityService {
     // =====================================================================
     // trip details after accepting
     // =====================================================================
-    /** Ride chaining: finds the drop on the map and, if the driver's own history has a good pickup area near it, adds one line to the trip card. */
-    void chainHint(final SharedPreferences sp, final Card c, final LinearLayout box) {
-        if (c.dropAddr == null || c.dropAddr.trim().length() < 4 || sp.getString("zones", "").isEmpty() || !android.location.Geocoder.isPresent()) return;
-        final android.location.Location near = lastLocation(this);
-        final java.util.Calendar arrive = java.util.Calendar.getInstance();
-        arrive.add(java.util.Calendar.MINUTE, Math.max(0, c.mins));   // the hour the driver will be at the drop
-        final int hour = arrive.get(java.util.Calendar.HOUR_OF_DAY);
-        final String addr = c.dropAddr;
-        new Thread(() -> {
-            try {
-                android.location.Geocoder g = new android.location.Geocoder(this, Locale.getDefault());
-                List<android.location.Address> r = near == null ? g.getFromLocationName(addr, 1)
-                    : g.getFromLocationName(addr, 1, near.getLatitude() - 0.5, near.getLongitude() - 0.5, near.getLatitude() + 0.5, near.getLongitude() + 0.5);
-                if (r == null || r.isEmpty()) return;
-                List<Chaining.Area> best = Chaining.rank(sp.getString("zones", ""), r.get(0).getLatitude(), r.get(0).getLongitude(), hour, 4, 2, 1);
-                if (best.isEmpty()) return;
-                final Chaining.Area a = best.get(0);
-                final String line = I18n.t(sp, "Next") + ": " + a.name + "  ·  " + MainActivity.fmtDist(sp, a.distKm) + " " + I18n.t(sp, "from the drop")
-                    + "  ·  " + I18n.t(sp, "usually") + " ₹" + Math.round(a.avgFare);
-                h.post(() -> {
-                    if (tripView != box) return;   // the card was closed meanwhile
-                    TextView t = text(line, 13, pSub, false);
-                    LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, -2);
-                    tl.topMargin = (int) (10 * density());
-                    box.addView(t, Math.max(0, box.getChildCount() - 1), tl);   // the buttons are the last child, so this goes just above them
-                });
-            } catch (Exception e) { Diag.err("svc:no-network-or-no-result-", e); }
-        }).start();
-    }
-
     void showTrip(Card c) {
         removeTrip();
         SharedPreferences sp = prefs();
-        boolean dk = sp.getBoolean("dark", false);
-        pBg = dk ? 0xFF151A25 : Color.WHITE; pFg = dk ? 0xFFF5F7FA : 0xFF0B0F19; pSub = dk ? 0xFFD2D8E4 : 0xFF1F2937;
-        pLine = dk ? 0xFF2A3345 : 0xFFE6E8EE; pAcc = dk ? 0xFFF5F5F5 : 0xFF111111;
+        MainActivity.applyTheme(sp); // the popup uses the same colour tokens as the app
+        pBg = MainActivity.SURFACE; pFg = MainActivity.TEXT; pSub = MainActivity.SUBTLE; pLine = MainActivity.LINE; pAcc = MainActivity.ACCENT; pOn = MainActivity.ON_PRIMARY;
         float d = density();
         DisplayMetrics dm = getResources().getDisplayMetrics();
 
@@ -1036,15 +875,15 @@ public class AcceptService extends AccessibilityService {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding((int) (20 * d), (int) (18 * d), (int) (20 * d), (int) (16 * d));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(pBg); bg.setCornerRadius(0); bg.setStroke((int) d, pLine);
+        bg.setColor(pBg); bg.setCornerRadius(14 * d); bg.setStroke((int) d, pLine);
         box.setBackground(bg);
 
         TextView title = text(I18n.t(sp, "Ride accepted"), 20, pFg, true);
         box.addView(title);
         if (c.verdict >= 0) {
-            TextView chip = text(I18n.t(sp, CHIP_NAME[c.verdict]) + "  ·  ₹" + String.format(Locale.US, "%.2f", c.perKm) + "/km", 13, CHIP_FG[c.verdict], true);
+            TextView chip = text(I18n.t(sp, CHIP_NAME[c.verdict]) + "  ·  ₹" + String.format(Locale.US, "%.2f", c.perKm) + "/km", 13, Color.WHITE, true);
             GradientDrawable cb = new GradientDrawable();
-            cb.setColor(CHIP_BG[c.verdict]); cb.setCornerRadius(0);
+            cb.setColor(CHIP_BG[c.verdict]); cb.setCornerRadius(14 * d);
             chip.setBackground(cb);
             chip.setPadding((int) (10 * d), (int) (3 * d), (int) (10 * d), (int) (3 * d));
             LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, -2);
@@ -1053,8 +892,8 @@ public class AcceptService extends AccessibilityService {
         }
 
         info(box, I18n.t(sp, "Pickup"), c.pickupAddr.isEmpty() ? "\u2013" : shorten(c.pickupAddr),
-            c.pickup == null ? "" : MainActivity.fmtDist(sp, c.pickup) + " " + I18n.t(sp, "away"));
-        String dropSub = (c.drop == null ? "" : MainActivity.fmtDist(sp, c.drop)) + (c.mins >= 0 ? "  ·  " + c.mins + " " + I18n.t(sp, "min") : "");
+            c.pickup == null ? "" : Engine.fmtDist(c.pickup) + " " + I18n.t(sp, "away"));
+        String dropSub = (c.drop == null ? "" : Engine.fmtDist(c.drop)) + (c.mins >= 0 ? "  ·  " + c.mins + " " + I18n.t(sp, "min") : "");
         info(box, I18n.t(sp, "Drop"), c.dropAddr.isEmpty() ? "\u2013" : shorten(c.dropAddr), dropSub);
 
         TextView money = text(I18n.t(sp, "Fare") + " ₹" + Math.round(c.fare) + (c.bonus > 0 ? " (\u20B9" + Math.round(c.base) + " + \u20B9" + Math.round(c.bonus) + ")" : "") + "  ·  " + I18n.t(sp, "fuel") + " ₹" + Math.round(c.fuel)
@@ -1088,16 +927,15 @@ public class AcceptService extends AccessibilityService {
         lp.gravity = Gravity.CENTER;
         tripView = box;
         wm().addView(box, lp);
-        try { chainHint(sp, c, box); } catch (Exception ex) { Diag.err("svc:a-hint-is-optional", ex); }
-        if (sp.getBoolean("voice", false)) sayTrip(sp, c);
+        fadeIn(box);
         h.removeCallbacks(hideTrip);
-        h.postDelayed(hideTrip, sp.getBoolean("voice", false) ? 10000 : 90000); // voice-first closes the card itself; otherwise never block the screen for good
+        h.postDelayed(hideTrip, 90000); // never block the screen for good
     }
 
     void removeTrip() {
         h.removeCallbacks(hideTrip);
         if (tripView != null) {
-            try { wm().removeView(tripView); } catch (RuntimeException ex) { Diag.err("svc:already-gone", ex); }
+            fadeRemove(tripView);
             tripView = null;
         }
     }
@@ -1122,12 +960,12 @@ public class AcceptService extends AccessibilityService {
 
     TextView button(String s, boolean primary) {
         float d = density();
-        TextView t = text(s, 14, primary ? (pAcc == 0xFF111111 ? Color.WHITE : 0xFF111111) : pFg, true);
+        TextView t = text(s, 14, primary ? pOn : pAcc, true);
         t.setGravity(Gravity.CENTER);
         GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(0);
+        g.setCornerRadius(14 * d);
         g.setColor(primary ? pAcc : pBg);
-        if (!primary) g.setStroke((int) d, pAcc);
+        if (!primary) g.setStroke((int) d, pLine);
         t.setBackground(g);
         return t;
     }
@@ -1182,129 +1020,33 @@ public class AcceptService extends AccessibilityService {
             }
         });
         wm.addView(bubble, bubbleLp);
+        fadeIn(bubble);
         updateBubbleRing();
     }
 
     /** Green ring = auto-accept on, grey ring = paused. */
     void updateBubbleRing() {
         if (bubble == null) return;
+        MainActivity.applyTheme(prefs());
         GradientDrawable g = new GradientDrawable();
-        g.setShape(GradientDrawable.RECTANGLE);
+        g.setShape(GradientDrawable.OVAL);
         g.setColor(Color.WHITE);
-        g.setStroke((int) (3 * density()), prefs().getBoolean("on", false) ? 0xFF1E8E4E : 0xFF98A2B3);
+        g.setStroke((int) (3 * density()), prefs().getBoolean("on", false) ? MainActivity.ACCENT : 0xFF98A2B3);
         bubble.setBackground(g);
     }
 
     void removeBubble() {
         if (bubble != null) {
-            try { wm().removeView(bubble); } catch (RuntimeException ex) { Diag.err("svc:already-gone", ex); }
+            fadeRemove(bubble);
             bubble = null;
         }
     }
 
     // =====================================================================
-    // alerts: vibration by rating, spoken, screen flash
+    // alert: one short beep and buzz for a ride rated Worth it (Settings: on or off)
     // =====================================================================
-    TextToSpeech tts;
-    boolean ttsReady;
-    View flashView;
-
-    /** One alert per new ride (the best of any that appear together), in the ways the driver chose. */
     void notifyRide(SharedPreferences sp, Card c) {
-        Vibrator vib = (Vibrator) getSystemService(VIBRATOR_SERVICE);
         if (c.verdict == 2 && sp.getBoolean("alert", true)) alert();
-        else if (sp.getBoolean("vib_verdict", false) && c.verdict < 2 && vib != null)
-            vib.vibrate(c.verdict == 1 ? new long[]{0, 250} : new long[]{0, 600}, -1); // Average: one medium buzz; Low: one long buzz
-        int speak = sp.getBoolean("voice", false) ? 2 : PrefsGuard.getInt(sp, "speak", 0); // voice-first speaks every ride
-        if (speak == 2 || (speak == 1 && c.verdict == 2)) speak(sp, c);
-        if (sp.getBoolean("flash", false)) flash(c.verdict);
-    }
-
-    /** Plays the alerts for a made-up ride, so drivers can check what they chose. */
-    void testAlerts(int verdict) {
-        Card c = new Card();
-        c.fare = new double[]{15, 24, 33}[verdict]; c.dist = 3.7; c.fuel = 9; c.perKm = c.fare / 3.7; c.verdict = verdict;
-        notifyRide(prefs(), c);
-    }
-
-    void speak(SharedPreferences sp, Card c) {
-        say(sp, lang -> I18n.tl(lang, CHIP_NAME[c.verdict]) + ". " + MainActivity.fmtDist(sp, c.dist) + " " + I18n.tl(lang, "total") + ". "
-            + I18n.tl(lang, "Keep") + " " + Math.round(c.fare - c.fuel) + " " + I18n.tl(lang, "rupees") + ".");
-    }
-
-    /** Speaks a sentence in the app language, or in English when the phone has no voice for it. The engine is started on first use and released when idle. */
-    void say(SharedPreferences sp, java.util.function.Function<String, String> build) {
-        if (tts == null) {
-            pendingSp = sp; pendingMsg = build;
-            tts = new TextToSpeech(this, st -> h.post(() -> {
-                ttsReady = st == TextToSpeech.SUCCESS;
-                java.util.function.Function<String, String> f = pendingMsg;
-                pendingMsg = null;
-                if (ttsReady && f != null) sayNow(pendingSp, f);
-            }));
-            return;
-        }
-        if (!ttsReady) { pendingSp = sp; pendingMsg = build; return; } // still starting: say it as soon as it is ready
-        sayNow(sp, build);
-    }
-
-    void sayNow(SharedPreferences sp, java.util.function.Function<String, String> build) {
-        String lang = sp.getString("lang", "en");
-        int r = tts.setLanguage(new Locale(lang, "IN"));
-        if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
-            lang = "en";
-            tts.setLanguage(new Locale("en", "IN"));
-        }
-        tts.speak(build.apply(lang), TextToSpeech.QUEUE_FLUSH, null, "say");
-        h.removeCallbacks(ttsIdle);
-        h.postDelayed(ttsIdle, 30000);
-    }
-
-    final Runnable ttsIdle = this::releaseSpeech;
-    SharedPreferences pendingSp;
-    java.util.function.Function<String, String> pendingMsg;
-
-    void releaseSpeech() {
-        h.removeCallbacks(ttsIdle);
-        pendingMsg = null;
-        if (tts != null) { tts.shutdown(); tts = null; ttsReady = false; }
-    }
-
-    /** Voice-first mode: reads out what the trip card shows, so the driver never has to look. */
-    void sayTrip(SharedPreferences sp, Card c) {
-        say(sp, lang -> {
-            StringBuilder sb = new StringBuilder(I18n.tl(lang, "Ride accepted")).append(". ");
-            if (c.pickup != null) sb.append(I18n.tl(lang, "Pickup")).append(' ').append(MainActivity.fmtDist(sp, c.pickup)).append(' ').append(I18n.tl(lang, "away")).append(". ");
-            if (c.drop != null) {
-                sb.append(I18n.tl(lang, "Drop")).append(' ').append(MainActivity.fmtDist(sp, c.drop));
-                if (c.mins >= 0) sb.append(", ").append(c.mins).append(' ').append(I18n.tl(lang, "min"));
-                sb.append(". ");
-            }
-            return sb.append(I18n.tl(lang, "You keep")).append(' ').append(Math.round(c.fare - c.fuel)).append(' ').append(I18n.tl(lang, "rupees")).append('.').toString();
-        });
-    }
-
-    /** A brief tint over the whole screen, green / amber / red by rating, for drivers who cannot hear the beep. */
-    void flash(int verdict) {
-        removeFlash();
-        int[] cols = {0x66FF5252, 0x66B26A00, 0x6600C853};
-        View v = new View(this);
-        v.setBackgroundColor(cols[Math.max(0, Math.min(2, verdict))]);
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
-        flashView = v;
-        try { wm().addView(v, lp); } catch (RuntimeException ex) { flashView = null; return; }
-        h.postDelayed(this::removeFlash, 350);
-    }
-
-    void removeFlash() {
-        if (flashView != null) {
-            try { wm().removeView(flashView); } catch (RuntimeException ex) { Diag.err("svc:already-gone", ex); }
-            flashView = null;
-        }
     }
 
     void alert() {
@@ -1322,79 +1064,6 @@ public class AcceptService extends AccessibilityService {
         Matcher m = p.matcher(s);
         while (m.find()) out.add(Double.valueOf(m.group(1)));
         return out;
-    }
-
-    /** Nudges the driver to rest. ponytail: only checked while a ride card is on screen; use an alarm if that is too late. */
-    void breakReminder(SharedPreferences sp) {
-        double every = MainActivity.pref(sp, "brk_every", 0);
-        if (every <= 0 || sp.getBoolean("break_on", false)) return;
-        long first = Long.MAX_VALUE, now = System.currentTimeMillis();
-        for (MainActivity.Ride r : MainActivity.parseRides(sp)) if (r.t >= MainActivity.midnight() && r.t < first) first = r.t;
-        if (first == Long.MAX_VALUE) return;
-        long last = Math.max(first, (long) MainActivity.pref(sp, "brk_last", 0));
-        if (now - last <= every * 3600000L) return;
-        sp.edit().putString("brk_last", String.valueOf(now)).apply();
-        ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(9, MainActivity.noteBuilder(this).setSmallIcon(R.drawable.ic_bolt)
-            .setContentTitle(I18n.t(sp, "Time for a break")).setContentText(MainActivity.n(every) + " h").build());
-    }
-
-    /** Looks up the pickup address with the phone's own Geocoder (free, no key) and remembers it for the pickup-areas list. */
-    void geocodePickup(final SharedPreferences sp, final String addr, final double fare) {
-        if (addr == null || addr.trim().length() < 4 || !android.location.Geocoder.isPresent()) return;
-        final android.location.Location near = lastLocation(this);
-        final int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
-        new Thread(() -> {
-            try {
-                android.location.Geocoder g = new android.location.Geocoder(this, Locale.getDefault());
-                List<android.location.Address> r = near == null ? g.getFromLocationName(addr, 1)
-                    : g.getFromLocationName(addr, 1, near.getLatitude() - 0.5, near.getLongitude() - 0.5, near.getLatitude() + 0.5, near.getLongitude() + 0.5);
-                if (r == null || r.isEmpty()) return;
-                double la = r.get(0).getLatitude(), lo = r.get(0).getLongitude();
-                float[] d = new float[1];
-                if (near != null) { // a match in another city is a wrong match
-                    android.location.Location.distanceBetween(near.getLatitude(), near.getLongitude(), la, lo, d);
-                    if (d[0] > 60000) return;
-                }
-                MainActivity.addZone(sp, la, lo, fare, hour, addr.split(",")[0].trim());
-            } catch (Exception e) { Diag.err("svc:no-network-or-no-result-", e); }
-        }).start();
-    }
-
-    static double awayKm = -1; // distance from the driver's base, refreshed on every analyze; -1 = unknown
-
-    /** Freshest last-known fix from any provider, or null (no permission, GPS off). */
-    static android.location.Location lastLocation(Context ctx) {
-        if (ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) return null;
-        android.location.LocationManager lm = (android.location.LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
-        android.location.Location best = null;
-        try {
-            for (String p : lm.getProviders(true)) {
-                android.location.Location l = lm.getLastKnownLocation(p);
-                if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
-            }
-        } catch (Exception e) { Diag.err("svc:provider-vanished", e); }
-        return best;
-    }
-
-    void refreshAway(SharedPreferences sp) {
-        awayKm = -1;
-        if (MainActivity.pref(sp, "radius", 0) <= 0 || sp.getString("base_lat", "").isEmpty()) return;
-        android.location.Location l = lastLocation(this);
-        if (l == null) return;
-        float[] out = new float[1];
-        try { android.location.Location.distanceBetween(l.getLatitude(), l.getLongitude(), Double.parseDouble(sp.getString("base_lat", "")), Double.parseDouble(sp.getString("base_lon", "")), out); }
-        catch (Exception e) { return; }
-        awayKm = out[0] / 1000.0;
-    }
-
-    /** Returns a plain-language reason the ride does not meet the filters, or null if it does. */
-    static String decide(SharedPreferences sp, Double fare, Double km, Double drop, int mins, String type) {
-        return Engine.decide(sp, fare, km, drop, mins, type, awayKm, () -> {
-            Engine.Day d = new Engine.Day();
-            long mid = MainActivity.midnight();
-            for (MainActivity.Ride r : MainActivity.parseRides(sp)) if (r.t >= mid) { d.rides++; d.km += r.km(); d.earned += r.fare; if (r.t < d.first) d.first = r.t; }
-            return d;
-        }, java.util.Calendar.getInstance());
     }
 
     // own tree walk: findAccessibilityNodeInfosByText returns nothing on Rapido's overlay
