@@ -58,8 +58,8 @@ import java.util.regex.Pattern;
 
 public class AcceptService extends AccessibilityService {
     static final String ACTION_TOGGLE = "com.edvenswa.autoaccept.TOGGLE";
-    static final int[] CHIP_BG = {0xFFB3261E, 0xFFFFC107, 0xFF1E8E4E}; // low, average, worth it
-    static final int[] CHIP_FG = {Color.WHITE, 0xFF1B1B1B, Color.WHITE};
+    static final int[] CHIP_BG = {0xFFB3261E, 0xFFB26A00, 0xFF1E8E4E}; // low, average, worth it
+    static final int[] CHIP_FG = {Color.WHITE, Color.WHITE, Color.WHITE};
     static final String[] CHIP_NAME = {"Low", "Average", "Worth it"};
 
     static {
@@ -1028,7 +1028,7 @@ public class AcceptService extends AccessibilityService {
         SharedPreferences sp = prefs();
         boolean dk = sp.getBoolean("dark", false);
         pBg = dk ? 0xFF151A25 : Color.WHITE; pFg = dk ? 0xFFF5F7FA : 0xFF0B0F19; pSub = dk ? 0xFFD2D8E4 : 0xFF1F2937;
-        pLine = dk ? 0xFF2A3345 : 0xFFE6E8EE; pAcc = 0xFFFFD22E;
+        pLine = dk ? 0xFF2A3345 : 0xFFE6E8EE; pAcc = dk ? 0xFFF5F5F5 : 0xFF111111;
         float d = density();
         DisplayMetrics dm = getResources().getDisplayMetrics();
 
@@ -1122,7 +1122,7 @@ public class AcceptService extends AccessibilityService {
 
     TextView button(String s, boolean primary) {
         float d = density();
-        TextView t = text(s, 14, primary ? 0xFF1C1C1C : pFg, true); // black on Rapido yellow
+        TextView t = text(s, 14, primary ? (pAcc == 0xFF111111 ? Color.WHITE : 0xFF111111) : pFg, true);
         t.setGravity(Gravity.CENTER);
         GradientDrawable g = new GradientDrawable();
         g.setCornerRadius(0);
@@ -1287,7 +1287,7 @@ public class AcceptService extends AccessibilityService {
     /** A brief tint over the whole screen, green / amber / red by rating, for drivers who cannot hear the beep. */
     void flash(int verdict) {
         removeFlash();
-        int[] cols = {0x66FF5252, 0x66FFC107, 0x6600C853};
+        int[] cols = {0x66FF5252, 0x66B26A00, 0x6600C853};
         View v = new View(this);
         v.setBackgroundColor(cols[Math.max(0, Math.min(2, verdict))]);
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(

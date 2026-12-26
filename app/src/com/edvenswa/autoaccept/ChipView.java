@@ -106,8 +106,8 @@ class ChipView extends LinearLayout {
         logo.setLayoutParams(new LayoutParams((int) (22 * s * d), (int) (22 * s * d)));
         main.setPadding((int) ((showLogo ? 8 : 0) * s * d), 0, (int) (14 * s * d), 0);
 
-        int[] ring = {0xFFEF5350, 0xFFFFC107, 0xFF2EAD5B};      // low, average, worth it
-        int[] word = {0xFFFF8A80, 0xFFFFD54F, 0xFF5BD68A};
+        int[] ring = {0xFFEF5350, 0xFFFFB74D, 0xFF2EAD5B};      // low, average, worth it
+        int[] word = {0xFFFF8A80, 0xFFFFB74D, 0xFF5BD68A};
         GradientDrawable bg = new GradientDrawable();
         bg.setColor((alpha << 24) | 0x121212);
         bg.setCornerRadius(0);

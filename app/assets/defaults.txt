@@ -17,6 +17,7 @@ geo_cache_max=500
 geo_cache_days=30
 geo_miss_min=30
 insight_min=5
+home_recent=10
 [new]
 fare=30
 dist=3

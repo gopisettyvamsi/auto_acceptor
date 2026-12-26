@@ -50,30 +50,32 @@ public class MainActivity extends Activity {
     static final String[] LANG_NAMES = {"English", "\u0939\u093F\u0928\u094D\u0926\u0940", "\u0C24\u0C46\u0C32\u0C41\u0C17\u0C41",
         "\u0BA4\u0BAE\u0BBF\u0BB4\u0BCD", "\u0C95\u0CA8\u0CCD\u0CA8\u0CA1", "\u092E\u0930\u093E\u0920\u0940", "\u09AC\u09BE\u0982\u09B2\u09BE"};
 
-    // palette: Rapido yellow with black text on clean white surfaces. ACCENT is for fills (yellow, always with dark text on top);
-    // ACCENT_FG is for icons and text drawn on white (dark in light mode, yellow in dark mode). Light by default.
-    static int ACCENT, ACCENT_FG, ACCENT_SOFT, BG, SURFACE, LINE, TEXT, SUBTLE, OK, WARN, HERO,
+    // palette: flat, no colour accent. PRIMARY (ACCENT) is the solid fill of buttons, selected states and the Start bar (near-black in the
+    // light theme, near-white in the dark theme) with ON_PRIMARY text on it. ACCENT_FG is text/icons on surfaces. Only green (OK) and red (WARN)
+    // carry meaning. All values are solid; nothing is blended.
+    static int ACCENT, ACCENT_FG, ACCENT_SOFT, BG, SURFACE, LINE, TEXT, SUBTLE, OK, WARN, HERO, ON_PRIMARY,
             INPUT_LINE, OK_SOFT, WARN_SOFT, BAR, THUMB_OFF, TRACK_OFF;
-    static final int ON_YELLOW = 0xFF1C1C1C;   // text on any yellow fill
     static final int R_CARD = 0, R_CONTROL = 0; // the only two corner radii (dp): surfaces and controls
     static boolean dark = false;
 
     static void applyTheme(SharedPreferences sp) {
         dark = sp.getBoolean("dark", false);
-        ACCENT = 0xFFFFD22E; HERO = ACCENT;
         if (dark) {
-            ACCENT_FG = 0xFFFFD22E; ACCENT_SOFT = 0xFF3A3210; BG = 0xFF121212; SURFACE = 0xFF1E1E1E; LINE = 0xFF2E2E2E;
+            ACCENT = 0xFFF5F5F5; ON_PRIMARY = 0xFF111111; ACCENT_FG = 0xFFF5F5F5; ACCENT_SOFT = 0xFF2A2A2A;
+            BG = 0xFF0E0E0E; SURFACE = 0xFF1A1A1A; LINE = 0xFF6A6A6A;
             TEXT = 0xFFF5F5F5; SUBTLE = 0xFFD0D0D0; OK = 0xFF3DD68C; WARN = 0xFFFF6B63;
-            INPUT_LINE = 0xFF4A4A4A; OK_SOFT = 0xFF173A2A; WARN_SOFT = 0xFF45201E; BAR = 0xFF5C4F14;
+            INPUT_LINE = 0xFF6A6A6A; OK_SOFT = 0xFF173A2A; WARN_SOFT = 0xFF45201E; BAR = 0xFF3A3A3A;
             THUMB_OFF = 0xFFAEB7C8; TRACK_OFF = 0xFF444444;
         } else {
-            ACCENT_FG = 0xFF1C1C1C; ACCENT_SOFT = 0xFFFFF4C2; BG = 0xFFFAFAFA; SURFACE = Color.WHITE; LINE = 0xFFEDEDED;
-            TEXT = 0xFF1C1C1C; SUBTLE = 0xFF4A4A4A; OK = 0xFF1E8E4E; WARN = 0xFFB3261E;
-            INPUT_LINE = 0xFFCFCFCF; OK_SOFT = 0xFFE3F4EA; WARN_SOFT = 0xFFFCE8E6; BAR = 0xFFFFE680;
-            THUMB_OFF = Color.WHITE; TRACK_OFF = 0xFFCFCFCF;
+            ACCENT = 0xFF111111; ON_PRIMARY = Color.WHITE; ACCENT_FG = 0xFF111111; ACCENT_SOFT = 0xFFE6E6E6;
+            BG = 0xFFF2F2F2; SURFACE = Color.WHITE; LINE = 0xFF8C8C8C;
+            TEXT = 0xFF111111; SUBTLE = 0xFF4A4A4A; OK = 0xFF1E8E4E; WARN = 0xFFB3261E;
+            INPUT_LINE = 0xFF8C8C8C; OK_SOFT = 0xFFE3F4EA; WARN_SOFT = 0xFFFCE8E6; BAR = 0xFFD9D9D9;
+            THUMB_OFF = 0xFF5A5A5A; TRACK_OFF = 0xFFD0D0D0;
         }
+        HERO = ACCENT;
         if (sp.getBoolean("hc", false)) { // high contrast: secondary text as strong as the main text, stronger outlines
-            SUBTLE = TEXT; LINE = dark ? 0xFF8A94A8 : 0xFF4B5563; INPUT_LINE = dark ? 0xFFAEB7C8 : 0xFF1F2937;
+            SUBTLE = TEXT; LINE = dark ? 0xFFAEB7C8 : 0xFF111111; INPUT_LINE = LINE;
         }
     }
 
@@ -383,8 +385,8 @@ public class MainActivity extends Activity {
         return g;
     }
 
-    /** Primary buttons: flat brand yellow with dark text, readable in both themes. */
-    GradientDrawable primaryShape() { return shape(ACCENT, R_CONTROL, 0); }
+    /** Primary buttons: solid primary fill with a matching border. */
+    GradientDrawable primaryShape() { return shape(ACCENT, R_CONTROL, ACCENT); }
 
     TextView tv(String s, int size, int color, String family) {
         TextView t = new TextView(this);
@@ -472,8 +474,8 @@ public class MainActivity extends Activity {
     }
 
     TextView chip(int v) {
-        int[] fg = dark ? new int[]{0xFFFF8A80, 0xFFFFD54F, 0xFF5BD68A} : new int[]{0xFFB3261E, 0xFF8A5A00, 0xFF1E8E4E};
-        int[] bg = dark ? new int[]{0x33EF5350, 0x33FFC107, 0x332EAD5B} : new int[]{0xFFFCE8E6, 0xFFFFF1D6, 0xFFE3F4EA};
+        int[] fg = dark ? new int[]{0xFFFF8A80, 0xFFFFB74D, 0xFF5BD68A} : new int[]{0xFFB3261E, 0xFFB26A00, 0xFF1E8E4E};
+        int[] bg = dark ? new int[]{0xFF3A1F1E, 0xFF3A2A10, 0xFF173A2A} : new int[]{0xFFFCE8E6, 0xFFFFF1D6, 0xFFE3F4EA};
         String[] name = {"Low", "Average", "Worth it"};
         TextView t = tv(name[v], 12, fg[v], "sans-serif-medium");
         t.setPadding(dp(10), dp(4), dp(10), dp(4));
@@ -484,8 +486,8 @@ public class MainActivity extends Activity {
     Switch toggle(boolean checked) {
         Switch s = new Switch(this);
         int[][] st = {{android.R.attr.state_checked}, {}};
-        s.setThumbTintList(new ColorStateList(st, new int[]{ACCENT, THUMB_OFF}));
-        s.setTrackTintList(new ColorStateList(st, new int[]{(ACCENT & 0x00FFFFFF) | 0x66000000, TRACK_OFF}));
+        s.setThumbTintList(new ColorStateList(st, new int[]{ON_PRIMARY, THUMB_OFF}));
+        s.setTrackTintList(new ColorStateList(st, new int[]{ACCENT, TRACK_OFF}));
         s.setChecked(checked);
         return s;
     }
@@ -525,7 +527,7 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(L(s)); b.setAllCaps(false); b.setTextSize(15 * scale());
         b.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        b.setTextColor(primary ? ON_YELLOW : ACCENT_FG);
+        b.setTextColor(primary ? ON_PRIMARY : ACCENT_FG);
         android.graphics.drawable.Drawable face = primary ? primaryShape() : shape(SURFACE, R_CONTROL, INPUT_LINE);
         b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x22000000), face, shape(Color.WHITE, R_CONTROL, 0)));
         b.setStateListAnimator(null);
@@ -544,8 +546,8 @@ public class MainActivity extends Activity {
         Runnable paint = () -> {
             for (int i = 0; i < o.length; i++) {
                 boolean s = i == cur[0];
-                o[i].setBackground(shape(s ? ACCENT : SURFACE, R_CONTROL, s ? 0 : INPUT_LINE));
-                o[i].setTextColor(s ? ON_YELLOW : TEXT);
+                o[i].setBackground(shape(s ? ACCENT : SURFACE, R_CONTROL, s ? ACCENT : INPUT_LINE));
+                o[i].setTextColor(s ? ON_PRIMARY : TEXT);
                 o[i].setContentDescription(L(names[i]) + (s ? ", " + L("selected") : ""));
             }
         };
@@ -759,6 +761,7 @@ public class MainActivity extends Activity {
         for (Ride x : parseRides(sp)) if (x.t >= start) rows.add(toRow(x));
         final long now = System.currentTimeMillis();
         final Map<Long, Long> online = new java.util.HashMap<>();
+        repairSessions();
         String sess = sp.getString("sess", "");
         double onlineMs = 0;
         Calendar cal = Calendar.getInstance();
@@ -766,7 +769,7 @@ public class MainActivity extends Activity {
         while (cal.getTimeInMillis() <= now) {
             long s = cal.getTimeInMillis();
             cal.add(Calendar.DAY_OF_YEAR, 1);
-            long ms = Sessions.day(sess, s, cal.getTimeInMillis(), now).effective;
+            long ms = dayOf(sess, new long[]{s, cal.getTimeInMillis()}, now).effective;
             if (ms > 0) { online.put(Analytics.periodStart(s, Analytics.DAY), ms); onlineMs += ms; }
         }
         final Analytics.Group all = Analytics.total(rows, onlineMs / 3600000.0);
@@ -1018,7 +1021,7 @@ public class MainActivity extends Activity {
     }
 
     void onboard() {
-        bottom.setVisibility(View.GONE); runBar.setVisibility(View.GONE); content.setAlpha(1f); blocker.setVisibility(View.GONE);
+        bottom.setVisibility(View.GONE); runBar.setVisibility(View.GONE); content.setAlpha(1f);
         content.removeAllViews();
         int num = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
         LinearLayout shell = col();
@@ -1117,8 +1120,8 @@ public class MainActivity extends Activity {
             LinearLayout c = card(body, 20);
             final CheckBox[] boxes = appChecks(c);
             label(body, "What turning on auto-accept does", 16, TEXT, "sans-serif-medium", 18);
-            label(body, F("It is off until you turn it on. Then it taps Accept for you on rides with a fare of at least ₹%s and a pickup within %s, with a %s second pause first. It holds off when the battery is below %s%%, when there is no internet, and while a ride you accepted is in progress. You can change all of this in Rules.",
-                n(pref(sp, "fare", 0)), fmtDist(sp, pref(sp, "dist", 0)), n(AcceptService.delayMs(sp) / 1000.0), n(pref(sp, "min_battery", 0))), 14, SUBTLE, "sans-serif", 6);
+            label(body, F("It is off until you turn it on. Then it taps Accept for you on rides with a fare of at least ₹%s and a pickup within %s, with a %s millisecond pause first. It holds off when the battery is below %s%%, when there is no internet, and while a ride you accepted is in progress. You can change all of this in Rules.",
+                n(pref(sp, "fare", 0)), fmtDist(sp, pref(sp, "dist", 0)), n(AcceptService.delayMs(sp)), n(pref(sp, "min_battery", 0))), 14, SUBTLE, "sans-serif", 6);
             cta = "Get started";
             next[0] = () -> {
                 sp.edit().putString("pkgs", pkgsFrom(boxes)).putBoolean("onboarded", true).apply();
@@ -1188,7 +1191,7 @@ public class MainActivity extends Activity {
         label(c, "Setup check", 16, TEXT, "sans-serif-medium", 0);
         String[][] items = {
             {"Accessibility service", svc ? "On" : "Off. Tap to turn it on."},
-            {"Battery use", batt ? "Unrestricted" : "Restricted. Tap to set Unrestricted so Android doesn't stop the service."},
+            {"Battery use", batt ? "Unrestricted" : "Allow Vamsify to run in the background so rides are not missed."},
             {"Driver app", app ? "Installed" : "No selected driver app found on this phone."}};
         boolean[] ok = {svc, batt, app};
         for (int i = 0; i < 3; i++) {
@@ -1200,12 +1203,21 @@ public class MainActivity extends Activity {
             label(t, items[i][1], 12, SUBTLE, "sans-serif", 0);
             r.addView(t, weight());
             final int idx = i;
-            if (!ok[i] && i < 2) r.setOnClickListener(v -> startActivity(new Intent(idx == 0
-                ? Settings.ACTION_ACCESSIBILITY_SETTINGS : Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)));
+            if (!ok[i] && i < 2) r.setOnClickListener(v -> { if (idx == 0) startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); else openBatterySettings(); });
             LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
             rl.topMargin = dp(12);
             c.addView(r, rl);
         }
+    }
+
+    /** Opens the system screen where the driver allows background use. The direct prompt needs the REQUEST_IGNORE_BATTERY_OPTIMIZATIONS permission, which is not declared, so the settings list is used. */
+    void openBatterySettings() {
+        Intent i;
+        if (getPackageManager().checkPermission("android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", getPackageName()) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + getPackageName()));
+        else i = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+        try { startActivity(i); }
+        catch (RuntimeException e) { Diag.err("ui:battery-screen", e); try { startActivity(new Intent(Settings.ACTION_SETTINGS)); } catch (RuntimeException e2) { Diag.err("ui:settings-screen", e2); } }
     }
 
     /** Only shown when something stops Vamsify from working; each line fixes itself when tapped. */
@@ -1220,7 +1232,7 @@ public class MainActivity extends Activity {
         c.addView(h1);
         String[][] items = {
             {"Accessibility service", "Off. Tap to turn it on."},
-            {"Battery use", "Restricted. Tap to set Unrestricted so Android doesn't stop the service."},
+            {"Battery use", "Allow Vamsify to run in the background so rides are not missed."},
             {"Driver app", "No selected driver app found on this phone."}};
         boolean[] ok = {svc, batt, app};
         for (int i = 0; i < 3; i++) {
@@ -1230,8 +1242,8 @@ public class MainActivity extends Activity {
             r.setPadding(dp(48), dp(10), 0, 0);
             label(r, items[i][0], 14, TEXT, "sans-serif-medium", 0);
             label(r, items[i][1], 12, SUBTLE, "sans-serif", 0);
-            if (i < 2) r.setOnClickListener(v -> startActivity(new Intent(idx == 0
-                ? Settings.ACTION_ACCESSIBILITY_SETTINGS : Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)));
+            if (i == 1) button(r, "Allow in background", false, 8).setOnClickListener(v -> openBatterySettings());
+            else if (i == 0) r.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
             c.addView(r, new LinearLayout.LayoutParams(-1, -2));
         }
     }
@@ -1280,6 +1292,7 @@ public class MainActivity extends Activity {
         root.addView(head);
         name.setOnLongClickListener(v -> { supportDialog(); return true; }); // support only: technical details
 
+        if (!ready) issuesBanner(root, svc, batt, app); // first, so it is the first thing seen
         LinearLayout controls = col(), info = col();
 
         // ---- the main control: one big switch, with the reason under it
@@ -1292,7 +1305,8 @@ public class MainActivity extends Activity {
         label(t1, auto ? "Auto-accept is on" : "Auto-accept is paused", 18, TEXT, "sans-serif-medium", 0);
         String gd = sp.getString("guard", "");
         String why; int whyColor = SUBTLE;
-        if (auto && !gd.isEmpty()) { why = gd; whyColor = WARN; }
+        if (!sp.getBoolean("run", true)) why = L("Start the app to turn this on");
+        else if (auto && !gd.isEmpty()) { why = gd; whyColor = WARN; }
         else if (ready) why = L("Ready");
         else { why = issuesText(svc, batt, app); whyColor = WARN; }
         TextView wt = label(t1, why, 13, whyColor, "sans-serif", 2);
@@ -1305,7 +1319,9 @@ public class MainActivity extends Activity {
         r1.addView(on);
         r1.setOnClickListener(v -> on.toggle());
         cc.addView(r1);
-        if (!sp.getBoolean("run", true)) on.setEnabled(false); // stopped: nothing can be changed until the app is started
+        if (!sp.getBoolean("run", true)) on.setEnabled(false); // stopped: only this switch is locked; everything else stays usable
+
+        ongoingCard(info);
 
         // ---- today's numbers
         double fare = 0, km = 0, keepSum = 0; int cnt = 0;
@@ -1356,8 +1372,11 @@ public class MainActivity extends Activity {
             stats.addView(c, weight());
         }
         hero.addView(stats);
-        ongoingCard(info);
-        if (!ready) issuesBanner(info, svc, batt, app);
+
+        // ---- the main filters, the same builder as the Rules tab
+        label(info, "Filters", 16, TEXT, "sans-serif-medium", 16);
+        mainFilters(info);
+        recentRides(info);
 
         if (sp.getBoolean("onehand", false)) { root.addView(info); root.addView(controls); } // controls within thumb reach
         else { root.addView(controls); root.addView(info); }
@@ -1576,10 +1595,27 @@ public class MainActivity extends Activity {
         return new long[]{s, c.getTimeInMillis()};
     }
 
+    /** How long the driver app may stay unseen before an open session is no longer believed (duty_idle_min when the duty label is read, else idle_min). */
+    long idleLimitMs() {
+        boolean duty = sp.getBoolean("duty_seen", false);
+        return (long) (pref(sp, duty ? "duty_idle_min" : "idle_min", duty ? 60 : 15) * 60000);
+    }
+
+    /** Closes an open session that cannot still be running (see Sessions.repair). Cheap; runs when the app opens and whenever hours are drawn. */
+    void repairSessions() {
+        String o = sp.getString("sess", "");
+        String n = Sessions.repair(o, System.currentTimeMillis(), AcceptService.connected, sp.getLong("drv_last", 0), idleLimitMs());
+        if (!n.equals(o)) sp.edit().putString("sess", n).apply();
+    }
+
+    /** One day of sessions; an open session never counts past the last time the driver app was seen plus the idle limit. */
+    Sessions.Day dayOf(String sess, long[] b, long now) { return Sessions.day(sess, b[0], b[1], now, sp.getLong("drv_last", 0), idleLimitMs()); }
+
     void hours(LinearLayout root) {
+        repairSessions();
         long now = System.currentTimeMillis();
         long[] b = dayBounds(0);
-        Sessions.Day d = Sessions.day(sp.getString("sess", ""), b[0], b[1], now);
+        Sessions.Day d = dayOf(sp.getString("sess", ""), b, now);
         final long cap = Sessions.cap(pref(sp, "hours_cap", 4)); // Settings, Goals & alerts; 0 = no limit
         final boolean over = d.overCap(cap);
         section(root, "Today's hours", "Timetable", this::timetable);
@@ -1614,12 +1650,13 @@ public class MainActivity extends Activity {
     void timetable() {
         final SimpleDateFormat tf = new SimpleDateFormat("h:mm a", Locale.getDefault()), df = new SimpleDateFormat("EEE d MMM", Locale.getDefault());
         final long now = System.currentTimeMillis();
+        repairSessions();
         final String s = sp.getString("sess", "");
         final long cap = Sessions.cap(pref(sp, "hours_cap", 4));
         final List<long[]> days = new ArrayList<>();
         for (int back = 0; back < 30; back++) {
             long[] b = dayBounds(back);
-            if (!Sessions.day(s, b[0], b[1], now).rows.isEmpty()) days.add(b);
+            if (!dayOf(s, b, now).rows.isEmpty()) days.add(b);
         }
         ScrollView sv = new ScrollView(this);
         final LinearLayout box = col();
@@ -1637,7 +1674,7 @@ public class MainActivity extends Activity {
                 return;
             }
             long[] b = days.get(at[0]);
-            Sessions.Day d = Sessions.day(s, b[0], b[1], now);
+            Sessions.Day d = dayOf(s, b, now);
             label(box, df.format(new Date(b[0])), 16, TEXT, "sans-serif-medium", 16);
             label(box, F("Day %s of %s", String.valueOf(at[0] + 1), String.valueOf(days.size())), 12, SUBTLE, "sans-serif", 2);
             for (long[] x : d.rows) {
@@ -1799,6 +1836,50 @@ public class MainActivity extends Activity {
         box.addView(r, new LinearLayout.LayoutParams(-1, -2));
     }
 
+    /** Accepted and skipped rides since start, newest first. counts[0] = rides, counts[1] = skipped, total[0] = fare of accepted rides. */
+    List<TripItem> tripItems(long start, int[] counts, double[] total) {
+        List<TripItem> items = new ArrayList<>();
+        for (Ride x : parseAllRides(sp)) {
+            if (x.t < start) continue;
+            TripItem it = new TripItem(); it.t = x.t; it.ride = x; it.fare = x.fare;
+            items.add(it);
+            if (!x.cancelled()) { counts[0]++; total[0] += x.fare; }
+        }
+        for (String ln : sp.getString("skips", "").split("\n")) {
+            String[] r = ln.split("\\|", 3);
+            if (r.length < 3) continue;
+            try {
+                TripItem it = new TripItem(); it.t = Long.parseLong(r[0]); it.reason = r[1]; it.fare = Double.parseDouble(r[2]);
+                if (it.t < start) continue;
+                items.add(it); counts[1]++;
+            } catch (Exception e) { Diag.err("ui:skip-bad-record", e); }
+        }
+        java.util.Collections.sort(items, (a, b) -> Long.compare(b.t, a.t));
+        return items;
+    }
+
+    /** Home: the latest rides (home_recent, default 10), accepted and skipped together, same rows as Trips. */
+    void recentRides(LinearLayout root) {
+        int max = (int) Math.max(1, pref(sp, "home_recent", 10));
+        List<TripItem> items = tripItems(0, new int[2], new double[1]);
+        section(root, "Recent rides", null, null);
+        LinearLayout box = card(root, 0);
+        if (items.isEmpty()) { label(box, "No rides accepted yet", 14, SUBTLE, "sans-serif", 0); }
+        else {
+            SimpleDateFormat f = new SimpleDateFormat("d MMM, h:mm a", Locale.getDefault());
+            for (int i = 0; i < Math.min(max, items.size()); i++) {
+                TripItem it = items.get(i);
+                if (it.ride != null) rideRow(box, it.ride, f, i == 0); else skipRow(box, it, f, i == 0);
+            }
+        }
+        divider(box, 0);
+        TextView all = tv("See all trips", 15, ACCENT_FG, "sans-serif-medium");
+        all.setGravity(Gravity.CENTER_VERTICAL);
+        all.setMinHeight(dp(48));
+        all.setOnClickListener(v -> show(2));
+        box.addView(all, new LinearLayout.LayoutParams(-1, -2));
+    }
+
     void trips() {
         if (detailT > 0) { rideDetail(); return; }
         LinearLayout root = newPage();
@@ -1807,24 +1888,9 @@ public class MainActivity extends Activity {
         long day = 24L * 3600 * 1000;
         long start = tripPeriod == 0 ? midnight() : tripPeriod == 1 ? midnight() - 6 * day : 0;
 
-        List<TripItem> items = new ArrayList<>();
-        double total = 0; int rideCount = 0, skipCount = 0;
-        for (Ride x : parseAllRides(sp)) {
-            if (x.t < start) continue;
-            TripItem it = new TripItem(); it.t = x.t; it.ride = x; it.fare = x.fare;
-            items.add(it);
-            if (!x.cancelled()) { rideCount++; total += x.fare; }
-        }
-        for (String ln : sp.getString("skips", "").split("\n")) {
-            String[] r = ln.split("\\|", 3);
-            if (r.length < 3) continue;
-            try {
-                TripItem it = new TripItem(); it.t = Long.parseLong(r[0]); it.reason = r[1]; it.fare = Double.parseDouble(r[2]);
-                if (it.t < start) continue;
-                items.add(it); skipCount++;
-            } catch (Exception e) { Diag.err("ui:skip-bad-record", e); }
-        }
-        java.util.Collections.sort(items, (a, b) -> Long.compare(b.t, a.t));
+        int[] cnt = new int[2]; double[] tot = new double[1];
+        List<TripItem> items = tripItems(start, cnt, tot);
+        int rideCount = cnt[0], skipCount = cnt[1]; double total = tot[0];
         label(root, rideCount == 0 && skipCount == 0 ? L("Nothing here yet.")
             : rideCount + " " + L(rideCount == 1 ? "ride" : "rides") + "  ·  ₹" + Math.round(total) + "  ·  " + skipCount + " " + L("skipped"), 14, SUBTLE, "sans-serif", 10);
 
@@ -2396,7 +2462,7 @@ public class MainActivity extends Activity {
         }
         ed.putString("preset_undo", Presets.toText(r)).apply();
         presetMsg = name;
-        rules();
+        redrawFilters();
     }
 
     void undoPreset() {
@@ -2406,7 +2472,7 @@ public class MainActivity extends Activity {
         }
         ed.remove("preset_undo").apply();
         presetMsg = null;
-        rules();
+        redrawFilters();
     }
 
     boolean timeRulesSet() {
@@ -2419,7 +2485,7 @@ public class MainActivity extends Activity {
         SharedPreferences.Editor ed = sp.edit();
         for (String k : new ArrayList<>(sp.getAll().keySet())) if (k.startsWith("tp_")) ed.remove(k);
         ed.apply();
-        rules();
+        redrawFilters();
     }
 
     Button stepButton(String s) {
@@ -2450,7 +2516,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
         rl.topMargin = dp(10);
         c.addView(r, rl);
-        if (help != null) label(c, help, 12, SUBTLE, "sans-serif", 6);
+        lastHelp = help != null ? label(c, help, 12, SUBTLE, "sans-serif", 6) : null;
         final Runnable upd = () -> { String t = e.getText().toString().trim(); title.setText(F(tpl, t.isEmpty() ? "0" : t)); };
         upd.run();
         e.addTextChangedListener(new android.text.TextWatcher() {
@@ -2497,10 +2563,8 @@ public class MainActivity extends Activity {
         return body;
     }
 
-    void rules() {
-        LinearLayout root = newPage();
-        label(root, "Rules", 24, TEXT, "sans-serif-medium", 0);
-        label(root, "Choose how careful auto-accept is. Changes save by themselves.", 14, SUBTLE, "sans-serif", 4);
+    /** The preset control and the seven plain-language main filters. One builder, used by Home and by the Rules tab, so both always agree. */
+    void mainFilters(LinearLayout root) {
         presetHolder = col();
         LinearLayout.LayoutParams phl = new LinearLayout.LayoutParams(-1, -2);
         phl.topMargin = dp(12);
@@ -2522,19 +2586,45 @@ public class MainActivity extends Activity {
         final double dstep = meters(sp) ? 100 : 0.5;
         ruleNumber(root, meters(sp) ? "Skip pickups farther than %s m" : "Skip pickups farther than %s km", "0 means no limit.", kmText("dist"), dstep, x -> x, putKm("dist"));
         ruleNumber(root, "Skip rides paying less than \u20B9%s per km", "0 means no limit.", sp.getString("perkm", "0"), 0.5, x -> x, put("perkm"));
-        final double dmin = pref(sp, "delay_min", 500), dmax = pref(sp, "delay_max", 5000);
         final EditText[] dl = new EditText[1];
-        dl[0] = ruleNumber(root, "Wait %s seconds before accepting", F("Between %s and %s seconds.", n(dmin / 1000), n(dmax / 1000)),
-            n(AcceptService.delayMs(sp) / 1000.0), 0.5, x -> Guards.delayMs(x * 1000, dmin, dmax) / 1000.0, t -> {
-                long ms = Guards.delayMs(parseS(t) * 1000, dmin, dmax);
+        dl[0] = ruleNumber(root, "Wait %s milliseconds before accepting", delayRangeText(),
+            n(AcceptService.delayMs(sp)), 100, x -> Guards.delayMs(x, delayMin(), delayMax()), t -> {
+                long ms = Guards.delayMs(parseS(t), delayMin(), delayMax());
                 sp.edit().putString("delay", String.valueOf(ms)).apply();
-                dl[0].setText(n(ms / 1000.0));
+                dl[0].setText(n(ms));
                 rulesChanged();
             });
+        delayHelp = lastHelp;
         ruleNumber(root, "Pause when battery is below %s%%", "0 turns it off. A charging phone is never paused.", sp.getString("min_battery", "20"), 5, x -> Math.min(100, x), put("min_battery"));
         ruleNumber(root, "After accepting, hold new rides for %s minutes", "Treats the last accepted ride as a trip in progress. 0 turns it off.", sp.getString("trip_hold", "10"), 1, x -> x, put("trip_hold"));
         LinearLayout nn = card(root, 12);
         sw(nn, "Pause with no internet", "need_network", true, null);
+    }
+
+    TextView delayHelp, lastHelp;
+    double delayMin() { return Math.max(0, pref(sp, "delay_min", 500)); }
+    double delayMax() { return Math.max(delayMin(), pref(sp, "delay_max", 5000)); }
+    String delayRangeText() { return F("Allowed range: %s to %s milliseconds.", n(delayMin()), n(delayMax())); }
+
+    /** Saves the shortest (isMin) or longest allowed delay if it makes sense, then keeps the chosen delay inside the range. */
+    void saveDelayLimit(boolean isMin, String t) {
+        double v = parseS(t);
+        if (t.trim().isEmpty() || v < 0) { Toast.makeText(this, L("Enter 0 or more milliseconds."), Toast.LENGTH_LONG).show(); return; }
+        if (isMin ? v > pref(sp, "delay_max", 5000) : v < pref(sp, "delay_min", 500)) { Toast.makeText(this, L("The shortest delay cannot be longer than the longest."), Toast.LENGTH_LONG).show(); return; }
+        sp.edit().putString(isMin ? "delay_min" : "delay_max", n(v)).apply();
+        sp.edit().putString("delay", String.valueOf(AcceptService.delayMs(sp))).apply();
+        if (delayHelp != null) delayHelp.setText(delayRangeText());
+        rulesChanged();
+    }
+
+    /** Redraws the page that shows the filters: Home or Rules. */
+    void redrawFilters() { if (tab == 0 && !inSettings) home(); else rules(); }
+
+    void rules() {
+        LinearLayout root = newPage();
+        label(root, "Rules", 24, TEXT, "sans-serif-medium", 0);
+        label(root, "Choose how careful auto-accept is. Changes save by themselves.", 14, SUBTLE, "sans-serif", 4);
+        mainFilters(root);
 
         // ---- more limits
         LinearLayout g = group(root, "More limits", "Drops, fare range, trip length, profit, daily limits");
@@ -2545,6 +2635,8 @@ public class MainActivity extends Activity {
             rules();
         });
         saved(g, F("Maximum drop distance (%s)", unitName(sp)), "Rides that go farther than this are skipped. Use 0 for no limit.", kmText("dropmax"), 16, putKm("dropmax"));
+        saved(g, "Shortest allowed delay (ms)", "The accept delay can never be shorter than this. 0 or more.", n(delayMin()), 16, t -> saveDelayLimit(true, t));
+        saved(g, "Longest allowed delay (ms)", "The accept delay can never be longer than this. Not less than the shortest.", n(pref(sp, "delay_max", 5000)), 16, t -> saveDelayLimit(false, t));
         saved(g, "Reject fares from (₹)", "Rides with a fare inside this range are skipped. Needs both values; use 0 for no range.", sp.getString("rejlo", "0"), 16, put("rejlo"));
         saved(g, "Reject fares up to (₹)", "Upper end of the reject range, for example 60 to 80.", sp.getString("rejhi", "0"), 16, put("rejhi"));
         saved(g, "Maximum fare (₹)", "Rides above this fare are skipped. Use 0 for no limit.", sp.getString("maxfare", "0"), 16, put("maxfare"));
@@ -2912,7 +3004,7 @@ public class MainActivity extends Activity {
         runBar.setMinimumHeight(dp(56));
         runBar.setPadding(dp(16), dp(8), dp(16), dp(8));
         LinearLayout t = col();
-        runTitle = tv("App is running", 16, ON_YELLOW, "sans-serif-medium");
+        runTitle = tv("App is running", 16, ON_PRIMARY, "sans-serif-medium");
         runHelp = tv("", 12, SUBTLE, "sans-serif");
         t.addView(runTitle);
         t.addView(runHelp);
@@ -2930,7 +3022,7 @@ public class MainActivity extends Activity {
         runBar.setOnClickListener(v -> runSwitch.toggle());
     }
 
-    /** Colours and labels of the bar; dims and blocks the page while the app is stopped. */
+    /** Colours and labels of the bar. The page stays fully usable while stopped. */
     void paintRun() {
         boolean running = sp.getBoolean("run", true);
         paintingRun = true;
@@ -2938,21 +3030,17 @@ public class MainActivity extends Activity {
         paintingRun = false;
         runBar.setBackgroundColor(running ? ACCENT : SURFACE);
         runTitle.setText(L(running ? "App is running" : "App is stopped"));
-        runTitle.setTextColor(running ? ON_YELLOW : TEXT);
+        runTitle.setTextColor(running ? ON_PRIMARY : TEXT);
         runHelp.setText(L(running ? "Switch off when you are not driving. Nothing is read or tracked while stopped." : "Stopped. Nothing is read or tracked until you start it."));
-        runHelp.setTextColor(running ? ON_YELLOW : SUBTLE);
+        runHelp.setTextColor(running ? ON_PRIMARY : SUBTLE);
         runSwitch.setContentDescription(L(running ? "App is running" : "App is stopped"));
-        content.setAlpha(running ? 1f : 0.4f);
-        blocker.setVisibility(running ? View.GONE : View.VISIBLE);
     }
-
-    View blocker; // sits over the page while stopped and swallows touches
 
     void paintNav(int sel) {
         for (int i = 0; i < nav.getChildCount(); i++) {
             LinearLayout item = (LinearLayout) nav.getChildAt(i);
-            int c = i == sel ? ON_YELLOW : SUBTLE;
-            item.setBackground(i == sel ? shape(ACCENT, R_CONTROL, 0) : null);
+            int c = i == sel ? ON_PRIMARY : SUBTLE;
+            item.setBackground(i == sel ? shape(ACCENT, R_CONTROL, ACCENT) : null);
             ((ImageView) item.getChildAt(0)).setColorFilter(c);
             ((TextView) item.getChildAt(1)).setTextColor(c);
         }
@@ -2982,14 +3070,11 @@ public class MainActivity extends Activity {
         FrameLayout stack = new FrameLayout(this);
         content = new FrameLayout(this);
         stack.addView(content, new FrameLayout.LayoutParams(-1, -1));
-        blocker = new View(this);
-        blocker.setClickable(true); // swallows touches while the app is stopped
-        stack.addView(blocker, new FrameLayout.LayoutParams(-1, -1));
         frame.addView(stack, new LinearLayout.LayoutParams(-1, 0, 1));
 
         bottom = col();
         nav = new LinearLayout(this);
-        nav.setBackgroundColor(SURFACE); // flat bar; the open tab gets a yellow block
+        nav.setBackgroundColor(SURFACE); // flat bar; the open tab gets a solid block
         nav.setPadding(dp(16), dp(4), dp(16), dp(4));
         View navLine = new View(this);
         navLine.setBackgroundColor(LINE);
@@ -3063,6 +3148,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        repairSessions();
         sp.registerOnSharedPreferenceChangeListener(guardListener);
         if (sp.getBoolean("onboarded", false)) { if (inSettings) { paintRun(); settings(); } else show(tab); } else onboard(); // refresh service status and history
         askPin(); // every time the app comes to the front, not only when it starts (onStop locks it again)

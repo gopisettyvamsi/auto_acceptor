@@ -47,12 +47,34 @@ public class Sessions {
         return b.toString();
     }
 
-    public static Day day(String s, long start, long end, long now) {
+    /**
+     * Closes an open last session that cannot still be running: the service is not connected, or the driver app was last seen more than idleMs ago.
+     * It ends at drvLast (the last time the driver app was seen); if that is 0 or not after the start, the session never really happened and is dropped.
+     */
+    public static String repair(String s, long now, boolean connected, long drvLast, long idleMs) {
+        List<long[]> r = parse(s);
+        if (r.isEmpty()) return s == null ? "" : s;
+        long[] last = r.get(r.size() - 1);
+        if (last[1] != 0) return s;
+        boolean plausible = connected && drvLast > 0 && drvLast >= last[0] && (idleMs <= 0 || now - drvLast < idleMs);
+        if (plausible) return s;
+        if (drvLast > last[0]) last[1] = drvLast; else r.remove(r.size() - 1);
+        StringBuilder b = new StringBuilder();
+        for (long[] x : r) b.append(b.length() > 0 ? ";" : "").append(x[0]).append(',').append(x[1]);
+        return b.toString();
+    }
+
+    public static Day day(String s, long start, long end, long now) { return day(s, start, end, now, 0, 0); }
+
+    /** As above, but an open session never counts past drvLast + idleMs (the last sign of life plus the idle limit); idleMs 0 = no such limit. */
+    public static Day day(String s, long start, long end, long now, long drvLast, long idleMs) {
         Day d = new Day();
         long first = 0, lastOut = 0;
         for (long[] x : parse(s)) {
             boolean op = x[1] == 0;
-            long in = Math.max(x[0], start), out = Math.min(op ? now : x[1], end);
+            long until = now;
+            if (op && idleMs > 0) until = Math.min(now, Math.max(x[0], drvLast >= x[0] ? drvLast + idleMs : x[0]));
+            long in = Math.max(x[0], start), out = Math.min(op ? until : x[1], end);
             if (out <= in) continue;
             d.rows.add(new long[]{in, out});
             d.effective += out - in;
