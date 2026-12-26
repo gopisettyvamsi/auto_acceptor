@@ -15,7 +15,7 @@ final class PrefsGuard {
     static final Set<String> INTS = new HashSet<>(Arrays.asList(
         "chip_style", "chip_size", "chip_alpha", "chip_pos", "text_scale", "sort", "speak", "bx", "by"));
     static final Set<String> BOOLEANS = new HashSet<>(Arrays.asList(
-        "on", "duty_seen", "avoid_pick", "avoid_drop", "chip", "alert", "reject", "bubble", "trip", "notif", "summary", "dark", "onehand", "onboarded", "large",
+        "on", "run", "duty_seen", "avoid_pick", "avoid_drop", "chip", "alert", "reject", "bubble", "trip", "notif", "summary", "dark", "onehand", "onboarded", "large",
         "vib_verdict", "flash", "hc", "cb_symbols", "big_taps", "voice", "chip_logo", "goto_on", "goto_strict", "stay_on", "stay_strict"));
 
     /** Removes every known setting whose stored type is not the type the app expects. */
