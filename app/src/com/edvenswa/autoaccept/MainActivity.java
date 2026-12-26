@@ -128,6 +128,22 @@ public class MainActivity extends Activity {
     static double costPerKm(SharedPreferences sp, String type) { return Engine.costPerKm(sp, type); }
 
     /** Ride type from the offer screen text; falls back to the user's own vehicle. */
+    /** The last screen the service read, with names, addresses and numbers removed (safe to send for support). */
+    String redacted(SharedPreferences sp) {
+        try {
+            Profile p = Profile.cur;
+            if (p.fare == null) {
+                try (java.io.InputStream in = getAssets().open("apps.txt")) {
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[4096];
+                    for (int n; (n = in.read(buf)) > 0; ) bo.write(buf, 0, n);
+                    p = Profile.parse(bo.toString("UTF-8"), "en").get("*");
+                }
+            }
+            return Redact.dump(sp.getString("dump", "nothing read yet"), p);
+        } catch (Exception e) { return "could not prepare the screen"; }
+    }
+
     static String rideType(SharedPreferences sp, String screen) {
         String s = screen.toLowerCase(Locale.ROOT);
         if (BIKE.matcher(s).find()) return "Bike";
@@ -1206,7 +1222,9 @@ public class MainActivity extends Activity {
         name.setOnLongClickListener(v -> {
             new AlertDialog.Builder(this).setMessage("connected: " + AcceptService.connected
                 + "\nevents: " + AcceptService.events + "\nlast app: " + AcceptService.lastPkg
-                + "\n\n" + sp.getString("dump", "nothing read yet")).show();
+                + "\n\n" + redacted(sp))
+                .setPositiveButton(L("Share this screen"), (d, w) -> startActivity(Intent.createChooser(
+                    new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, redacted(sp)), null))).show();
             return true;
         });
 
@@ -1281,6 +1299,10 @@ public class MainActivity extends Activity {
         cc.addView(r1);
         divider(cc, 14);
         ((LinearLayout.LayoutParams) cc.getChildAt(cc.getChildCount() - 1).getLayoutParams()).bottomMargin = dp(14);
+        boolean running = sp.getBoolean("run", true);
+        button(cc, running ? "Stop the app" : "Start the app", !running, 0).setOnClickListener(v -> { sp.edit().putBoolean("run", !running).apply(); home(); });
+        label(cc, running ? "Stop it when you are not driving. It then reads nothing and uses no battery in the background."
+            : "Stopped. Nothing is read or tracked until you start it.", 12, SUBTLE, "sans-serif", 6);
         LinearLayout r2 = row();
         r2.addView(badge(R.drawable.ic_trending_up, ACCENT_SOFT, ACCENT_FG, 40, 0));
         LinearLayout t2 = col();
@@ -1618,6 +1640,12 @@ public class MainActivity extends Activity {
         I18n.a("Effective hours", "प्रभावी घंटे", "ప్రభావవంతమైన గంటలు");
         I18n.a("Gross hours", "कुल घंटे", "మొత్తం గంటలు");
         I18n.a("now", "अभी", "ఇప్పుడు");
+        I18n.a("Share this screen", "यह स्क्रीन भेजें", "ఈ స్క్రీన్‌ను షేర్ చేయండి");
+        I18n.a("Stop the app", "ऐप रोकें", "యాప్‌ను ఆపండి");
+        I18n.a("Start the app", "ऐप शुरू करें", "యాప్‌ను ప్రారంభించండి");
+        I18n.a("Stopped. Open the app to start", "रुका हुआ है। शुरू करने के लिए ऐप खोलें", "ఆగి ఉంది. ప్రారంభించడానికి యాప్‌ను తెరవండి");
+        I18n.a("Stop it when you are not driving. It then reads nothing and uses no battery in the background.", "गाड़ी न चलाते समय इसे रोकें। तब यह कुछ नहीं पढ़ता और बैकग्राउंड में बैटरी नहीं लेता।", "డ్రైవ్ చేయనప్పుడు ఆపండి. అప్పుడు ఏమీ చదవదు, బ్యాక్‌గ్రౌండ్‌లో బ్యాటరీ వాడదు.");
+        I18n.a("Stopped. Nothing is read or tracked until you start it.", "रुका हुआ है। शुरू करने तक कुछ नहीं पढ़ा या ट्रैक किया जाएगा।", "ఆగి ఉంది. ప్రారంభించే వరకు ఏమీ చదవదు, ట్రాక్ చేయదు.");
         I18n.a("Pick on the map", "नक्शे पर चुनें", "మ్యాప్‌లో ఎంచుకోండి");
         I18n.a("Areas to avoid", "बचने के क्षेत्र", "తప్పించాల్సిన ప్రాంతాలు");
         I18n.a("In an area you avoid", "आपके बचने वाले क्षेत्र में", "మీరు తప్పించే ప్రాంతంలో ఉంది");

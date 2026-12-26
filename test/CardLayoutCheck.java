@@ -16,6 +16,7 @@ public class CardLayoutCheck {
     static void box(String t, int l, int top, int r, int bottom) { all.add(new CardLayout.Box(t, l, top, r, bottom, null)); }
 
     public static void main(String[] a) {
+        ProfileCheck.load();
         // order tabs down the left, with their own fares
         box("₹30", 45, 300, 100, 330); box("+₹3", 45, 338, 100, 365);
         box("₹30", 45, 500, 100, 530); box("+₹3", 45, 538, 100, 565);

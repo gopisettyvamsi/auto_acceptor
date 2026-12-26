@@ -3,6 +3,10 @@ package com.edvenswa.autoaccept;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.app.Notification;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
@@ -53,13 +57,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class AcceptService extends AccessibilityService {
-    static final Pattern FARE = Pattern.compile("(?:₹|Rs\\.?|INR)\\s*([0-9]+(?:\\.[0-9]+)?)", Pattern.CASE_INSENSITIVE);
-    static final Pattern KM = Pattern.compile("([0-9]+(?:\\.[0-9]+)?)\\s*km", Pattern.CASE_INSENSITIVE);
-    // a distance on its own short line: "0.9 km" or "400 m" (meters are converted to km)
-    static final Pattern DIST_LINE = FareParser.DIST_LINE;
-    static final Pattern MINS = Pattern.compile("([0-9]+)\\s*min", Pattern.CASE_INSENSITIVE);
-    static final String[] LABELS = {"Accept", "Accept ride", "Accept order", "Accept trip"};
-    static final String[] REJECT = {"Reject", "Decline", "Skip"};
     static final String ACTION_TOGGLE = "com.edvenswa.autoaccept.TOGGLE";
     static final int[] CHIP_BG = {0xFFB3261E, 0xFFFFC107, 0xFF1E8E4E}; // low, average, worth it
     static final int[] CHIP_FG = {Color.WHITE, 0xFF1B1B1B, Color.WHITE};
@@ -132,6 +129,7 @@ public class AcceptService extends AccessibilityService {
     final BroadcastReceiver toggleRcv = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             SharedPreferences s = prefs();
+            if (!s.getBoolean("run", true)) { s.edit().putBoolean("run", true).apply(); return; } // Resume on a stopped app starts it
             s.edit().putBoolean("on", !s.getBoolean("on", false)).apply();
         }
     };
@@ -142,6 +140,14 @@ public class AcceptService extends AccessibilityService {
             if (s.getBoolean("voice", false)) say(s, lang -> I18n.tl(lang, s.getBoolean("on", false) ? "Auto-accept is on" : "Auto-accept is paused"));
         }
         if ("bubble".equals(k) && !s.getBoolean("bubble", true)) removeBubble();
+        if ("run".equals(k)) {
+            refreshNote();
+            if (!s.getBoolean("run", true)) { // stopped: take everything down and do no work until started again
+                h.removeCallbacksAndMessages(null);
+                removeChips(); removeTrip(); removeBubble();
+                logSession(s, false);
+            }
+        }
     };
 
     /** In/out timetable, independent of the auto-accept switch. */
@@ -249,13 +255,13 @@ public class AcceptService extends AccessibilityService {
         SharedPreferences sp = prefs();
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (!sp.getBoolean("notif", true)) { nm.cancel(1); return; }
-        boolean on = sp.getBoolean("on", false);
+        boolean running = sp.getBoolean("run", true), on = running && sp.getBoolean("on", false);
         PendingIntent toggle = PendingIntent.getBroadcast(this, 1,
             new Intent(ACTION_TOGGLE).setPackage(getPackageName()), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent open = PendingIntent.getActivity(this, 2, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         Notification n = MainActivity.noteBuilder(this).setSmallIcon(R.drawable.ic_bolt)
             .setContentTitle("Vamsify")
-            .setContentText(I18n.t(sp, on ? "Auto-accept is on" : "Auto-accept is paused"))
+            .setContentText(I18n.t(sp, !running ? "Stopped. Open the app to start" : on ? "Auto-accept is on" : "Auto-accept is paused"))
             .setOngoing(true).setContentIntent(open)
             .addAction(R.drawable.ic_bolt, I18n.t(sp, on ? "Pause" : "Resume"), toggle).build();
         nm.notify(1, n);
@@ -266,7 +272,7 @@ public class AcceptService extends AccessibilityService {
     // =====================================================================
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         SharedPreferences sp = prefs();
-        if (e.getPackageName() == null) return;
+        if (e.getPackageName() == null || !sp.getBoolean("run", true)) return; // stopped by the driver: no reading, no timers, no overlays
         String pkg = e.getPackageName().toString();
         if (pkg.equals(getPackageName())) { AccessibilityNodeInfo es = e.getSource(); if (es != null && isOverlay(es)) return; }
         events++; lastPkg = pkg; // diagnostics, shown via long-press on the app name
@@ -301,7 +307,25 @@ public class AcceptService extends AccessibilityService {
     // Rapido slides cards around without telling accessibility, so while cards are showing we look again every 0.7 s
     final Runnable tick = () -> { if (!chips.isEmpty()) analyze(curPkg, null); };
 
+    // ---- per-app screen config (assets/apps.txt, replaced by files/apps.txt when present)
+    Profile.Set profs; long profStamp = -1;
+    void useProfile(String pkg) {
+        File f = new File(getFilesDir(), "apps.txt");
+        long stamp = f.exists() ? f.lastModified() : 0;
+        if (profs == null || stamp != profStamp) {
+            try (InputStream in = stamp != 0 ? new FileInputStream(f) : getAssets().open("apps.txt")) {
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                for (int n; (n = in.read(buf)) > 0; ) bo.write(buf, 0, n);
+                Profile.Set ps = Profile.parse(bo.toString("UTF-8"), prefs().getString("lang", "en"));
+                if (ps.byPkg.get("*").fare != null) { profs = ps; profStamp = stamp; }
+            } catch (Exception e) { android.util.Log.w("Vamsify", "apps.txt not read: " + e); }
+        }
+        if (profs != null) Profile.cur = profs.get(pkg);
+    }
+
     void analyze(String pkg, AccessibilityNodeInfo src) {
+        useProfile(pkg);
         SharedPreferences sp = prefs();
         boolean auto = sp.getBoolean("on", false), showChip = sp.getBoolean("chip", true), reject = sp.getBoolean("reject", false);
         boolean trip = sp.getBoolean("trip", true);
@@ -329,7 +353,7 @@ public class AcceptService extends AccessibilityService {
         // read each ride card by where its text sits on screen, so several cards (and cards whose Accept is hidden) all work
         StringBuilder text = new StringBuilder(), dump = new StringBuilder();
         List<AccessibilityNodeInfo> accepts = new ArrayList<>(), rejects = new ArrayList<>();
-        for (AccessibilityNodeInfo r : roots) { collect(r, text, dump); findAll(r, LABELS, accepts); findAll(r, REJECT, rejects); }
+        for (AccessibilityNodeInfo r : roots) { collect(r, text, dump); findAll(r, Profile.cur.accept, accepts); findAll(r, Profile.cur.reject, rejects); }
         List<Card> cards = readCards(roots, accepts, rejects);
         if (cards.isEmpty()) cards = cardsFromButtons(accepts, sp);
         lastCards = cards;
@@ -495,8 +519,9 @@ public class AcceptService extends AccessibilityService {
 
     /** The rider tapped Accept themselves: log the ride and show the trip details. */
     void onClick(AccessibilityEvent e, SharedPreferences sp, String pkg) {
+        useProfile(pkg);
         AccessibilityNodeInfo src = e.getSource();
-        if (src == null || walk(src, LABELS) == null) return; // not an Accept button
+        if (src == null || walk(src, Profile.cur.accept) == null) return; // not an Accept button
         long now = System.currentTimeMillis();
         if (now < autoTapUntil) return; // our own tap, already handled
         Rect r = new Rect();
@@ -600,7 +625,7 @@ public class AcceptService extends AccessibilityService {
         int ik = -1, ik2 = -1;
         for (int i = 0; i < lines.size(); i++) {
             String s = lines.get(i);
-            if (s.length() <= 24 && DIST_LINE.matcher(s).find()) {
+            if (s.length() <= 24 && Profile.cur.dist.matcher(s).find()) {
                 if (ik < 0) ik = i; else { ik2 = i; break; }
             }
         }
@@ -608,7 +633,7 @@ public class AcceptService extends AccessibilityService {
         if (ik2 >= 0) {
             c.dropAddr = place(lines, ik2 + 1, lines.size());
             for (int i = ik2; i < Math.min(lines.size(), ik2 + 4); i++) {
-                Matcher m = MINS.matcher(lines.get(i));
+                Matcher m = Profile.cur.mins.matcher(lines.get(i));
                 if (m.find()) { c.mins = Integer.parseInt(m.group(1)); break; }
             }
         }
@@ -639,20 +664,20 @@ public class AcceptService extends AccessibilityService {
         List<Double> out = new ArrayList<>();
         for (String s : lines) {
             if (s.length() > 24) continue;
-            Matcher m = DIST_LINE.matcher(s);
+            Matcher m = Profile.cur.dist.matcher(s);
             if (m.find()) {
                 double v = Double.parseDouble(m.group(1));
                 out.add(m.group(2).equalsIgnoreCase("m") ? v / 1000 : v);
             }
         }
-        return out.isEmpty() ? all(KM, text) : out;
+        return out.isEmpty() ? all(Profile.cur.km, text) : out;
     }
 
     /** First reasonably long text line in [from, to): a street or place name, not a distance or button. */
     static String place(List<String> lines, int from, int to) {
         for (int i = from; i < Math.min(to, lines.size()); i++) {
             String s = lines.get(i).trim();
-            if (s.length() > 10 && !DIST_LINE.matcher(s).find() && !MINS.matcher(s).find() && !FARE.matcher(s).find())
+            if (s.length() > 10 && !Profile.cur.dist.matcher(s).find() && !Profile.cur.mins.matcher(s).find() && !Profile.cur.fare.matcher(s).find())
                 return s;
         }
         return "";
@@ -668,7 +693,7 @@ public class AcceptService extends AccessibilityService {
     static AccessibilityNodeInfo fareNode(AccessibilityNodeInfo n) {
         if (n == null) return null;
         CharSequence s = n.getText();
-        if (s != null && s.length() < 14 && FARE.matcher(s).find()) return n;
+        if (s != null && s.length() < 14 && Profile.cur.fare.matcher(s).find()) return n;
         for (int i = 0; i < n.getChildCount(); i++) {
             AccessibilityNodeInfo f = fareNode(n.getChild(i));
             if (f != null) return f;
@@ -680,7 +705,7 @@ public class AcceptService extends AccessibilityService {
         if (n == null) return 0;
         int c = 0;
         for (CharSequence s : new CharSequence[]{n.getText(), n.getContentDescription()})
-            if (s != null) for (String l : LABELS) if (s.toString().trim().equalsIgnoreCase(l)) { c++; break; }
+            if (s != null) if (Profile.isLabel(s, Profile.cur.accept)) { c++; break; }
         for (int i = 0; i < n.getChildCount(); i++) c += countAccept(n.getChild(i));
         return c;
     }

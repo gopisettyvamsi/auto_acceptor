@@ -1,0 +1,18 @@
+# What the app looks for on a driver app's screen. Section [*] is used for every app that has no section of its own.
+# To change it without a rebuild, put a file named apps.txt in the app's private files folder (it replaces this one).
+# A [package.name] section only needs the keys that differ from [*]. accept.<language> adds labels for one app language.
+# Capture groups: fare/plus/dist/km/mins use group 1 for the number; dist also uses group 2 for the unit (km or m);
+# baresum uses group 1 and group 2 for the two amounts.
+[*]
+accept = Accept | Accept ride | Accept order | Accept trip
+reject = Reject | Decline | Skip
+fare = (?:₹|Rs\.?|INR)\s*([0-9]+(?:\.[0-9]+)?)
+plus = \+\s*(?:₹|Rs\.?|INR)?\s*([0-9]+(?:\.[0-9]+)?)
+baresum = ^\s*([0-9]+(?:\.[0-9]+)?)\s*\+\s*(?:₹|Rs\.?|INR)?\s*([0-9]+(?:\.[0-9]+)?)\s*$
+dist = ^\s*([0-9]+(?:\.[0-9]+)?)\s*(km|m)\b
+km = ([0-9]+(?:\.[0-9]+)?)\s*km
+mins = ([0-9]+)\s*min
+
+# Example for an app whose Accept button has other wording. Add it only after a captured screen shows the real label:
+# [com.ubercab.driver]
+# accept = Accept | Confirm
