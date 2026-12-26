@@ -14,15 +14,19 @@ import android.widget.TextView;
 import java.util.Locale;
 
 /**
- * The earnings chip: one solid block, red / amber / green by rating, white text. One fixed style (no size, transparency or style options).
- * It shows the earning per km, the rating, the total distance, what the rider keeps after fuel, and why the ride is or is not accepted.
+ * The earnings chip: a dark pill with the logo, the verdict and the numbers.
+ * The driver chooses its size, style, transparency and whether it shows the logo and a symbol beside the verdict
+ * (Settings > Chip style). The same class draws the real chips over a driver app and the preview in Settings.
  */
 class ChipView extends LinearLayout {
-    static final String[] SYMBOLS = {"\u2715", "~", "\u2713"}; // low, average, worth it: a shape as well as a colour
-    static final int MIN_WIDTH_DP = 200;
+    static final String[] STYLES = {"Compact", "Standard", "Detailed", "Simple"};
+    static final float[] SIZES = {0.85f, 1f, 1.25f, 1.5f};
+    static final int[] ALPHAS = {0xF2, 0xB3, 0x80};
+    static final String[] SYMBOLS = {"✕", "~", "✓"}; // low, average, worth it: shape as well as colour, for colour-blind drivers
+    static final int[] MIN_WIDTH_DP = {150, 214, 250, 190};
 
     String key = ""; // which card this chip belongs to
-    float fit = 1f;  // 1 = full size; smaller when the free space on the card is tight
+    float fit = 1f;  // 1 = the size the driver chose; smaller when the free space on the card is tight
     private AcceptService.Card lastCard;
     private SharedPreferences lastSp;
     final ImageView logo;
@@ -39,21 +43,18 @@ class ChipView extends LinearLayout {
         addView(logo);
         main = new TextView(ctx);
         main.setTextColor(Color.WHITE);
-        main.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        main.setTypeface(Typeface.DEFAULT_BOLD);
         addView(main);
         LinearLayout col = new LinearLayout(ctx);
         col.setOrientation(VERTICAL);
         verdict = new TextView(ctx);
         verdict.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        verdict.setTextColor(Color.WHITE);
         keep = new TextView(ctx);
-        keep.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        keep.setTextColor(Color.WHITE);
+        keep.setTypeface(Typeface.DEFAULT_BOLD);
         col.addView(verdict);
         col.addView(keep);
         status = new TextView(ctx);
-        status.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        status.setTextColor(Color.WHITE);
+        status.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         status.setVisibility(GONE);
         col.addView(status);
         addView(col);
@@ -61,7 +62,7 @@ class ChipView extends LinearLayout {
 
     private float density() { return getResources().getDisplayMetrics().density; }
 
-    /** Natural size, in pixels. */
+    /** Natural size at the driver's chosen scale, in pixels. */
     int[] naturalSize() {
         fit = 1f;
         if (lastCard != null) bind(lastCard, lastSp);
@@ -79,43 +80,90 @@ class ChipView extends LinearLayout {
         }
     }
 
+    /** The line saying why a ride is, or is not, being auto-accepted. Hidden when the driver turns it off. */
+    private void applyStatus(AcceptService.Card c, SharedPreferences sp, float s) {
+        boolean show = sp.getBoolean("chip_why", true) && c.status != null && !c.status.isEmpty();
+        status.setVisibility(show ? VISIBLE : GONE);
+        if (!show) return;
+        status.setText(c.status);
+        status.setTextSize(9f * s);
+        status.setTextColor(c.statusGood ? 0xFF5BD68A : 0xFFFFB74D);
+        status.setMaxWidth((int) (150 * s * density())); // long text wraps to a second line instead of widening the chip over the card
+    }
+
     void bind(AcceptService.Card c, SharedPreferences sp) {
         lastCard = c; lastSp = sp;
-        float d = density(), s = fit;
-        boolean has = c.status != null && !c.status.isEmpty();
-        status.setVisibility(has ? VISIBLE : GONE);
-        if (has) {
-            status.setText(c.status);
-            status.setTextSize(10f * s);
-            status.setMaxWidth((int) (170 * s * d)); // long text wraps to a second line instead of widening the chip over the card
-        }
-        setMinimumWidth((int) (MIN_WIDTH_DP * s * d));
-        setPadding((int) (8 * s * d), (int) (6 * s * d), (int) (12 * s * d), (int) (6 * s * d));
-        logo.setVisibility(logoBmp != null ? VISIBLE : GONE);
-        logo.setLayoutParams(new LayoutParams((int) (24 * s * d), (int) (24 * s * d)));
-        main.setPadding((int) (8 * s * d), 0, (int) (12 * s * d), 0);
+        float d = density();
+        int style = Math.max(0, Math.min(3, PrefsGuard.getInt(sp, "chip_style", 1)));
+        float s = SIZES[Math.max(0, Math.min(3, PrefsGuard.getInt(sp, "chip_size", 1)))] * fit;
+        int alpha = ALPHAS[Math.max(0, Math.min(2, PrefsGuard.getInt(sp, "chip_alpha", 0)))];
+        applyStatus(c, sp, s);
+        boolean showLogo = sp.getBoolean("chip_logo", true), symbols = sp.getBoolean("cb_symbols", true);
 
+        setMinimumWidth((int) (MIN_WIDTH_DP[style] * s * d));
+        setPadding((int) ((showLogo ? 6 : 14) * s * d), (int) (3 * s * d), (int) (16 * s * d), (int) (3 * s * d));
+        logo.setVisibility(showLogo && logoBmp != null ? VISIBLE : GONE);
+        logo.setLayoutParams(new LayoutParams((int) (22 * s * d), (int) (22 * s * d)));
+        main.setPadding((int) ((showLogo ? 8 : 0) * s * d), 0, (int) (14 * s * d), 0);
+
+        int[] ring = {0xFFEF5350, 0xFFFFC107, 0xFF2EAD5B};      // low, average, worth it
+        int[] word = {0xFFFF8A80, 0xFFFFD54F, 0xFF5BD68A};
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(c.verdict < 0 ? 0xFF4B5A54 : AcceptService.CHIP_BG[c.verdict]);
-        bg.setCornerRadius(14 * d);
+        bg.setColor((alpha << 24) | 0x121212);
+        bg.setCornerRadius(20 * s * d);
+        bg.setStroke((int) (1.5f * d), c.verdict < 0 ? 0xFF98A2B3 : ring[c.verdict]);
         setBackground(bg);
 
         if (c.verdict < 0) {
             main.setTextSize(16 * s);
-            main.setText("\u20B9" + Math.round(c.fare));
-            setContentDescription("\u20B9" + Math.round(c.fare));
-            verdict.setTextSize(11 * s);
+            setContentDescription("₹" + Math.round(c.fare));
+            main.setText("₹" + Math.round(c.fare));
+            verdict.setTextSize(9.5f * s);
             verdict.setText(I18n.t(sp, "No distance"));
+            verdict.setTextColor(0xFFE2E8F0);
+            keep.setText("");
             keep.setVisibility(GONE);
             return;
         }
-        String vword = SYMBOLS[c.verdict] + " " + I18n.t(sp, AcceptService.CHIP_NAME[c.verdict]);
-        String keepTxt = I18n.t(sp, "Keep") + " \u20B9" + Math.round(c.fare - c.fuel);
-        String perKm = "\u20B9" + String.format(Locale.US, "%.1f", c.perKm) + "/km";
+
+        String sym = symbols ? SYMBOLS[c.verdict] + " " : "";
+        String vword = sym + I18n.t(sp, AcceptService.CHIP_NAME[c.verdict]);
+        double kept = c.fare - c.fuel;
+        String keepTxt = I18n.t(sp, "Keep") + " ₹" + Math.round(kept);
+        String perKm = "₹" + String.format(Locale.US, "%.2f", c.perKm) + "/km";
+        int vcol = word[c.verdict], kcol = kept >= 0 ? 0xFF5BD68A : 0xFFFF8A80;
+        String tag = c.tag.isEmpty() ? "" : "  ·  " + c.tag;
+
         setContentDescription(I18n.t(sp, AcceptService.CHIP_NAME[c.verdict]) + ", " + perKm + ", " + keepTxt);
-        main.setTextSize(18 * s); main.setText(perKm);
-        verdict.setTextSize(11 * s); verdict.setText(vword + "  \u00B7  " + Engine.fmtDist(c.dist));
         keep.setVisibility(VISIBLE);
-        keep.setTextSize(11 * s); keep.setText(keepTxt + "  \u00B7  " + I18n.t(sp, "fuel") + " \u20B9" + Math.round(c.fuel));
+        verdict.setVisibility(VISIBLE);
+        switch (style) {
+            case 0: // compact: the rate and the verdict, nothing else
+                main.setTextSize(16 * s); main.setText(perKm);
+                verdict.setTextSize(11 * s); verdict.setText(vword + tag);
+                keep.setText(""); keep.setVisibility(GONE);
+                break;
+            case 2: // detailed: adds the fare and the fuel cost
+                main.setTextSize(16 * s); main.setText(perKm);
+                verdict.setTextSize(9.5f * s);
+                verdict.setText(MainActivity.fmtDist(sp, c.dist) + " " + I18n.t(sp, "total") + "  ·  " + vword + tag);
+                keep.setTextSize(11 * s);
+                keep.setText(keepTxt + "  ·  " + I18n.t(sp, "fuel") + " ₹" + Math.round(c.fuel) + "  ·  " + I18n.t(sp, "Fare") + " ₹" + Math.round(c.fare));
+                break;
+            case 3: // simple: one big word and a colour, readable in a glance
+                main.setTextSize(19 * s); main.setText(vword); main.setTextColor(vcol);
+                verdict.setTextSize(11 * s); verdict.setText(perKm); verdict.setTextColor(Color.WHITE);
+                keep.setTextSize(11 * s); keep.setText(keepTxt); keep.setTextColor(kcol);
+                return;
+            default: // standard
+                main.setTextSize(16 * s); main.setText(perKm);
+                verdict.setTextSize(9.5f * s);
+                verdict.setText(MainActivity.fmtDist(sp, c.dist) + " " + I18n.t(sp, "total") + "  ·  " + vword + tag);
+                keep.setTextSize(11 * s);
+                keep.setText(keepTxt + "  ·  " + I18n.t(sp, "fuel") + " ₹" + Math.round(c.fuel));
+        }
+        main.setTextColor(Color.WHITE);
+        verdict.setTextColor(vcol);
+        keep.setTextColor(kcol);
     }
 }

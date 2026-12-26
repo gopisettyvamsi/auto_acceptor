@@ -31,7 +31,7 @@ public class SampleActivity extends Activity {
 
     GradientDrawable box(int fill, int radius, int stroke) {
         GradientDrawable g = new GradientDrawable();
-        g.setColor(fill); g.setCornerRadius(0);
+        g.setColor(fill); g.setCornerRadius(dp(radius));
         if (stroke != 0) g.setStroke(dp(1), stroke);
         return g;
     }
@@ -99,7 +99,7 @@ public class SampleActivity extends Activity {
         tabs.setOrientation(LinearLayout.VERTICAL);
         tabs.setBackgroundColor(Color.WHITE);
         tabs.setPadding(dp(8), dp(16), dp(8), dp(8));
-        String[][] t = {{"₹16", "+₹2"}, {"₹24", "+₹3"}, {"₹30", "+₹13"}};
+        String[][] t = {{"₹30", "+₹3"}, {"₹30", "+₹3"}, {"₹30", "+₹13"}};
         for (String[] x : t) {
             TextView a = tv(x[0], 15, 0xFF111111, true), e = tv(x[1], 13, 0xFF1E8E4E, true);
             a.setGravity(Gravity.CENTER); e.setGravity(Gravity.CENTER);
@@ -113,9 +113,20 @@ public class SampleActivity extends Activity {
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(dp(12), dp(12), dp(12), dp(24));
-        list.addView(card("Bike Metro", "₹16 + ₹2", "1.6 km", "Cyber Towers - Broadridge Building, Hitech City Rd, Patrika Nagar, HITEC City, 500081",
+        LinearLayout chips = new LinearLayout(this);
+        TextView go = tv("Go To", 16, 0xFF111111, true), stay = tv("Stay In", 16, 0xFF333333, false);
+        go.setPadding(dp(16), dp(8), dp(16), dp(8)); stay.setPadding(dp(16), dp(8), dp(16), dp(8));
+        go.setBackground(box(0xFFFFC7CE, 20, 0)); stay.setBackground(box(Color.WHITE, 20, 0));
+        chips.addView(go);
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-2, -2);
+        sl.leftMargin = dp(10);
+        chips.addView(stay, sl);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
+        cp.bottomMargin = dp(12);
+        list.addView(chips, cp);
+        list.addView(card("Bike Metro", "₹30 + ₹3", "1.6 km", "Cyber Towers - Broadridge Building, Hitech City Rd, Patrika Nagar, HITEC City, 500081",
             "2.1 km", "(5 mins)", "Jubilee Eclave Hitech City - RK Living, opposite AT Home Apartment, Kondapur, Whitefields, Gachibowli, Hyderabad, Telangana, India"));
-        list.addView(card("Bike Metro", "₹24 + ₹3", "0.9 km", "Madhapur Silicon Valley - Gate A-Bus Stop (Towards Madhapur), Hitech City Metro Station, Madhapur, 500081",
+        list.addView(card("Bike Metro", "₹30 + ₹3", "0.9 km", "Madhapur Silicon Valley - Gate A-Bus Stop (Towards Madhapur), Hitech City Metro Station, Madhapur, 500081",
             "1.6 km", "(5 mins)", "Siddhi Vinayak Nagar Madhapur - Srinivasam Classic, Siddhi Vinayak Nagar, Madhapur, Hyderabad, Telangana, India"));
         list.addView(card("Bike Metro", "₹30 + ₹13", "400 m", "Gachibowli Stadium - Road No 2, Gachibowli, Hyderabad, 500032",
             "3 km", "(9 mins)", "Kukatpally - LIG-556, Kukatpally Housing Board Colony, K P H B Phase 1, Hyderabad, Telangana 500072"));

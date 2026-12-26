@@ -13,7 +13,6 @@ public class FareParserCheck {
     }
 
     public static void main(String[] a) {
-        ProfileCheck.load();
         check(60, 0, "Bike Boost", "₹60", "0.9 km", "Somewhere street");
         check(80, 5, "Bike Boost", "₹80", "+₹5", "0.9 km");
         check(80, 5, "₹80 + ₹5", "0.9 km");

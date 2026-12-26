@@ -8,14 +8,15 @@ import java.util.Set;
 
 /**
  * Protects the app from settings saved by older versions under the same name but a different type
- * (an old build saved a number as text, the current one reads it as a number, and the mismatch crashed the app).
- * Settings of removed features are simply never read again, so they stay harmlessly in storage.
+ * (an old build saved the chip position as text, the current one reads it as a number, and the mismatch crashed the app).
  * A wrong-typed setting is removed so its default applies, instead of throwing.
  */
 final class PrefsGuard {
-    static final Set<String> INTS = new HashSet<>(Arrays.asList("text_scale", "bx", "by"));
+    static final Set<String> INTS = new HashSet<>(Arrays.asList(
+        "chip_style", "chip_size", "chip_alpha", "chip_pos", "text_scale", "sort", "speak", "bx", "by"));
     static final Set<String> BOOLEANS = new HashSet<>(Arrays.asList(
-        "on", "run", "batt_ok", "batt_hide", "need_network", "diag", "duty_seen", "chip", "alert", "bubble", "notif", "dark", "onboarded"));
+        "on", "duty_seen", "avoid_pick", "avoid_drop", "chip", "alert", "reject", "bubble", "trip", "notif", "summary", "dark", "onehand", "onboarded", "large",
+        "vib_verdict", "flash", "hc", "cb_symbols", "big_taps", "voice", "chip_logo", "goto_on", "goto_strict", "stay_on", "stay_strict"));
 
     /** Removes every known setting whose stored type is not the type the app expects. */
     static void sanitize(SharedPreferences sp) {

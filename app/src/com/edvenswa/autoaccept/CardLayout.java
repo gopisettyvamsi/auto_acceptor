@@ -40,7 +40,7 @@ final class CardLayout {
     static List<Region> split(List<Box> all, int w, int h) {
         List<Region> out = new ArrayList<>();
         List<Box> dists = new ArrayList<>();
-        for (Box b : all) if (b.text.length() <= 24 && Profile.cur.dist.matcher(b.text).find()) dists.add(b);
+        for (Box b : all) if (b.text.length() <= 24 && FareParser.DIST_LINE.matcher(b.text).find()) dists.add(b);
         if (dists.isEmpty()) return out;
 
         // the cards' column: the middle left edge of all distance lines
@@ -52,7 +52,7 @@ final class CardLayout {
         // card openers: fare-like text in that column ("+₹3" extras and the tabs on the left are not openers)
         List<Box> cands = new ArrayList<>();
         for (Box b : all) {
-            if (b.text.length() > 20 || b.text.startsWith("+") || !Profile.cur.fare.matcher(b.text).find()) continue;
+            if (b.text.length() > 20 || b.text.startsWith("+") || !FareParser.FARE.matcher(b.text).find()) continue;
             if (Math.abs(b.left - colX) > 0.14 * w) continue;
             cands.add(b);
         }
@@ -74,7 +74,7 @@ final class CardLayout {
             for (Box b : all) if (b.top >= r.start && b.top < r.end && b.left > colX - 0.15 * w) inside.add(b);
             r.boxes.addAll(readingOrder(inside, h));
             for (Box b : r.boxes)
-                if (b.text.length() <= 24 && Profile.cur.dist.matcher(b.text).find()) { r.dist1 = b; break; }
+                if (b.text.length() <= 24 && FareParser.DIST_LINE.matcher(b.text).find()) { r.dist1 = b; break; }
             out.add(r);
         }
         return out;
