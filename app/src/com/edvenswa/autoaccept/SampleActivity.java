@@ -31,7 +31,7 @@ public class SampleActivity extends Activity {
 
     GradientDrawable box(int fill, int radius, int stroke) {
         GradientDrawable g = new GradientDrawable();
-        g.setColor(fill); g.setCornerRadius(dp(radius));
+        g.setColor(fill); g.setCornerRadius(0);
         if (stroke != 0) g.setStroke(dp(1), stroke);
         return g;
     }

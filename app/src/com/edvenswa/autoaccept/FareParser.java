@@ -11,6 +11,9 @@ import java.util.regex.Pattern;
  */
 final class FareParser {
 
+    /** A number as printed on screen, with thousands commas ("13,482.01"). */
+    static double num(String s) { return Double.parseDouble(s.replace(",", "")); }
+
     /** Returns {base, extra}, or null when the card shows no price. */
     static double[] parse(List<String> lines) {
         StringBuilder header = new StringBuilder();
@@ -21,9 +24,9 @@ final class FareParser {
         String h = header.toString();
         Matcher m = Profile.cur.fare.matcher(h);
         if (m.find()) {
-            double base = Double.parseDouble(m.group(1)), extra = 0;
+            double base = num(m.group(1)), extra = 0;
             Matcher p = Profile.cur.plus.matcher(h.substring(m.end()));
-            while (p.find()) extra += Double.parseDouble(p.group(1));
+            while (p.find()) extra += num(p.group(1));
             return new double[]{base, extra};
         }
         for (String s : lines) { // no currency sign at all: "80 + 10"

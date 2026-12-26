@@ -110,7 +110,7 @@ class ChipView extends LinearLayout {
         int[] word = {0xFFFF8A80, 0xFFFFD54F, 0xFF5BD68A};
         GradientDrawable bg = new GradientDrawable();
         bg.setColor((alpha << 24) | 0x121212);
-        bg.setCornerRadius(20 * s * d);
+        bg.setCornerRadius(0);
         bg.setStroke((int) (1.5f * d), c.verdict < 0 ? 0xFF98A2B3 : ring[c.verdict]);
         setBackground(bg);
 

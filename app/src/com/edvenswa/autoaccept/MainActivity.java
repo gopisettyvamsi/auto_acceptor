@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
     static int ACCENT, ACCENT_FG, ACCENT_SOFT, BG, SURFACE, LINE, TEXT, SUBTLE, OK, WARN, HERO,
             INPUT_LINE, OK_SOFT, WARN_SOFT, BAR, THUMB_OFF, TRACK_OFF;
     static final int ON_YELLOW = 0xFF1C1C1C;   // text on any yellow fill
-    static final int R_CARD = 12, R_CONTROL = 12; // the only two corner radii (dp): surfaces and controls
+    static final int R_CARD = 0, R_CONTROL = 0; // the only two corner radii (dp): surfaces and controls
     static boolean dark = false;
 
     static void applyTheme(SharedPreferences sp) {
@@ -128,6 +128,33 @@ public class MainActivity extends Activity {
     static double costPerKm(SharedPreferences sp, String type) { return Engine.costPerKm(sp, type); }
 
     /** Ride type from the offer screen text; falls back to the user's own vehicle. */
+    /** Fills in settings the driver has never set from assets/defaults.txt: the guard settings for everyone, the starting limits only on a fresh install. */
+    static void applyDefaults(Context c, SharedPreferences sp) {
+        try (java.io.InputStream in = c.getAssets().open("defaults.txt")) {
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[2048];
+            for (int n; (n = in.read(buf)) > 0; ) bo.write(buf, 0, n);
+            Map<String, Map<String, String>> d = Defaults.parse(bo.toString("UTF-8"));
+            boolean fresh = !sp.contains("defaults_done") && !sp.getBoolean("onboarded", false);
+            Map<String, String> want = new java.util.LinkedHashMap<>();
+            if (d.get("always") != null) want.putAll(d.get("always"));
+            if (fresh && d.get("new") != null) want.putAll(d.get("new"));
+            SharedPreferences.Editor ed = sp.edit();
+            for (Map.Entry<String, String> e : Defaults.missing(sp.getAll().keySet(), want).entrySet()) {
+                if (PrefsGuard.BOOLEANS.contains(e.getKey())) ed.putBoolean(e.getKey(), Boolean.parseBoolean(e.getValue()));
+                else ed.putString(e.getKey(), e.getValue());
+            }
+            ed.putString("defaults_done", "1").apply();
+        } catch (Exception e) { Diag.err("ui:defaults", e); }
+    }
+
+    String diagnostics() {
+        String v = "dev";
+        try { String n = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; if (n != null) v = n; } catch (Exception e) { Diag.err("ui:version", e); }
+        return Diag.report(sp.getString("diag_log", ""), v, Build.VERSION.SDK_INT, System.currentTimeMillis())
+            + "\nevents seen: " + AcceptService.events + "\nservice connected: " + AcceptService.connected + "\n";
+    }
+
     /** The last screen the service read, with names, addresses and numbers removed (safe to send for support). */
     String redacted(SharedPreferences sp) {
         try {
@@ -140,7 +167,7 @@ public class MainActivity extends Activity {
                     p = Profile.parse(bo.toString("UTF-8"), "en").get("*");
                 }
             }
-            return Redact.dump(sp.getString("dump", "nothing read yet"), p);
+            return sp.getBoolean("diag", false) ? Redact.dump(sp.getString("dump", "nothing read yet"), p) : L("Turn on Diagnostics in Settings to see the last screen.");
         } catch (Exception e) { return "could not prepare the screen"; }
     }
 
@@ -227,7 +254,7 @@ public class MainActivity extends Activity {
                 if (r.length > 9) x.pickupAddr = r[9];
                 if (r.length > 10) x.dropAddr = r[10];
                 out.add(x);
-            } catch (Exception e) { /* skip bad record */ }
+            } catch (Exception e) { Diag.err("ui:skip-bad-record", e); }
         }
         return out;
     }
@@ -259,7 +286,7 @@ public class MainActivity extends Activity {
                 Entry e = new Entry();
                 e.t = Long.parseLong(r[0]); e.cat = r[1]; e.amt = Double.parseDouble(r[2]); e.note = r.length > 3 ? r[3] : "";
                 out.add(e);
-            } catch (Exception ex) { /* skip bad record */ }
+            } catch (Exception ex) { Diag.err("ui:skip-bad-record", ex); }
         }
         return out;
     }
@@ -351,7 +378,7 @@ public class MainActivity extends Activity {
 
     GradientDrawable shape(int fill, int radiusDp, int stroke) {
         GradientDrawable g = new GradientDrawable();
-        g.setColor(fill); g.setCornerRadius(dp(radiusDp));
+        g.setColor(fill); g.setCornerRadius(0); // sharp corners everywhere
         if (stroke != 0) g.setStroke(dp(1), stroke);
         return g;
     }
@@ -402,7 +429,7 @@ public class MainActivity extends Activity {
 
     LinearLayout card(ViewGroup root, int top) {
         LinearLayout c = col();
-        c.setPadding(dp(14), dp(12), dp(14), dp(12));
+        c.setPadding(dp(16), dp(16), dp(16), dp(16));
         c.setBackground(shape(SURFACE, R_CARD, LINE)); // flat white surface, hairline border, no shadow
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(top);
@@ -418,7 +445,7 @@ public class MainActivity extends Activity {
         root.setPadding(dp(16), dp(16), dp(16), dp(20));
         sv.addView(root);
         content.addView(sv, new FrameLayout.LayoutParams(-1, -1));
-        sv.setAlpha(0f); sv.setTranslationY(dp(10)); sv.animate().alpha(1f).translationY(0f).setDuration(180).start();
+        savers.clear(); pageTok++; presetHolder = null;
         return root;
     }
 
@@ -465,22 +492,28 @@ public class MainActivity extends Activity {
 
     CheckBox check(String text, boolean checked) {
         CheckBox c = new CheckBox(this);
-        c.setText(L(text)); c.setChecked(checked); c.setTextSize(16 * scale()); c.setTextColor(TEXT);
+        c.setText(L(text)); c.setChecked(checked); c.setTextSize(16 * scale()); c.setTextColor(TEXT); c.setMinHeight(dp(48));
         c.setButtonTintList(ColorStateList.valueOf(ACCENT_FG));
         c.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         return c;
     }
 
-    EditText field(LinearLayout p, String name, String help, String val, int type, int top) {
-        TextView fieldLabel = label(p, name, 14, TEXT, "sans-serif-medium", top);
+    EditText input(int type, String val) {
         EditText e = new EditText(this);
         e.setId(View.generateViewId());
-        fieldLabel.setLabelFor(e.getId());
         e.setInputType(type); e.setText(val); e.setSingleLine(true);
         e.setTextColor(TEXT); e.setTextSize(16 * scale());
         e.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         e.setBackground(shape(dark ? BG : 0xFFF6F6F6, R_CONTROL, INPUT_LINE));
         e.setPadding(dp(12), 0, dp(12), 0);
+        e.setMinHeight(dp(48));
+        return e;
+    }
+
+    EditText field(LinearLayout p, String name, String help, String val, int type, int top) {
+        TextView fieldLabel = label(p, name, 14, TEXT, "sans-serif-medium", top);
+        EditText e = input(type, val);
+        fieldLabel.setLabelFor(e.getId());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(Math.round(48 * scale() * taps())));
         lp.topMargin = dp(8);
         p.addView(e, lp);
@@ -521,6 +554,7 @@ public class MainActivity extends Activity {
             o[i] = tv(names[i], 14, TEXT, "sans-serif-medium");
             o[i].setGravity(Gravity.CENTER);
             o[i].setPadding(dp(4), dp(11), dp(4), dp(11));
+            o[i].setMinHeight(dp(48));
             o[i].setOnClickListener(v -> { cur[0] = idx; paint.run(); pick.accept(idx); });
             LinearLayout.LayoutParams ol = new LinearLayout.LayoutParams(0, -2, 1);
             if (i > 0) ol.leftMargin = dp(8);
@@ -556,103 +590,6 @@ public class MainActivity extends Activity {
         return p.toString();
     }
 
-    // =====================================================================
-    // ride list, weekly summary, export
-    // =====================================================================
-    void rideList(LinearLayout box, int max) {
-        List<Ride> rs = parseAllRides(sp);
-        if (rs.isEmpty()) {
-            LinearLayout e = col();
-            e.setGravity(Gravity.CENTER_HORIZONTAL);
-            e.setPadding(0, dp(12), 0, dp(12));
-            e.addView(badge(R.drawable.ic_history, ACCENT_SOFT, ACCENT_FG, 56, 0));
-            label(e, "No rides accepted yet", 16, TEXT, "sans-serif-medium", 12).setGravity(Gravity.CENTER);
-            label(e, "Accepted rides appear here with your earnings and a worth-it rating.", 13, SUBTLE, "sans-serif", 4).setGravity(Gravity.CENTER);
-            box.addView(e);
-            return;
-        }
-        SimpleDateFormat f = new SimpleDateFormat("d MMM, h:mm a", Locale.getDefault());
-        for (int i = 0; i < Math.min(max, rs.size()); i++) {
-            Ride x = rs.get(i);
-            if (i > 0) divider(box, 12);
-            double pk = x.perKm(), fuel = costPerKm(sp, x.type) * x.km(), keep = x.fare - fuel;
-            LinearLayout r = row();
-            if (i > 0) ((LinearLayout.LayoutParams) (r.getLayoutParams() == null ? new LinearLayout.LayoutParams(-1, -2) : r.getLayoutParams())).topMargin = dp(12);
-            r.addView(badge(vehicleIcon(x.type), ACCENT_SOFT, ACCENT_FG, 44, 0));
-            LinearLayout c = col();
-            c.setPadding(dp(12), 0, dp(8), 0);
-            String money = "₹" + Math.round(x.fare);
-            label(c, Double.isNaN(pk) ? money : money + "  ·  ₹" + String.format(Locale.US, "%.2f", pk) + "/km", 16, TEXT, "sans-serif-medium", 0);
-            label(c, x.app + "  ·  " + L(x.type) + "  ·  " + f.format(new Date(x.t)) + (x.ongoing() || x.cancelled() ? "  ·  " + L(x.state()) : ""), 13, x.ongoing() ? ACCENT_FG : x.cancelled() ? WARN : SUBTLE, "sans-serif", 2);
-            if (!Double.isNaN(pk)) label(c, fmtDist(sp, x.km()) + "  ·  " + L("fuel") + " ₹" + Math.round(fuel)
-                + "  ·  " + L("you keep") + " ₹" + Math.round(keep), 13, SUBTLE, "sans-serif", 0);
-            r.addView(c, weight());
-            if (!Double.isNaN(pk)) r.addView(chip(verdict(pk, targetFor(sp, x.type))));
-            final long rideT = x.t;
-            r.setOnClickListener(v -> openRide(rideT));
-            r.setContentDescription(L("Ride details") + ", ₹" + Math.round(x.fare) + ", " + x.app);
-            LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
-            rl.topMargin = dp(i > 0 ? 12 : 0);
-            box.addView(r, rl);
-        }
-    }
-
-    class WeekChart extends View {
-        final double[] v; final String[] d;
-        final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        WeekChart(double[] v, String[] d) { super(MainActivity.this); this.v = v; this.d = d; }
-        @Override protected void onDraw(android.graphics.Canvas c) {
-            double max = 1;
-            for (double x : v) max = Math.max(max, x);
-            float w = getWidth(), h = getHeight(), slot = w / v.length, bw = slot * 0.5f, foot = dp(20);
-            p.setTextAlign(android.graphics.Paint.Align.CENTER);
-            p.setTextSize(dp(11));
-            p.setTypeface(Typeface.DEFAULT_BOLD);
-            for (int i = 0; i < v.length; i++) {
-                float bh = (float) ((h - foot - dp(18)) * v[i] / max), x = slot * i + (slot - bw) / 2, top = h - foot - bh;
-                p.setColor(i == v.length - 1 ? ACCENT : BAR);
-                c.drawRoundRect(x, top, x + bw, h - foot, dp(4), dp(4), p);
-                p.setColor(SUBTLE);
-                c.drawText(d[i], slot * i + slot / 2, h - dp(4), p);
-                if (v[i] > 0) c.drawText("₹" + Math.round(v[i]), slot * i + slot / 2, top - dp(4), p);
-            }
-        }
-    }
-
-    void weekCard(LinearLayout root, List<Ride> rs) {
-        long day = 24L * 3600 * 1000, start = midnight() - 6 * day;
-        double[] v = new double[7]; String[] d = new String[7];
-        SimpleDateFormat df = new SimpleDateFormat("EEE", Locale.getDefault());
-        for (int i = 0; i < 7; i++) d[i] = df.format(new Date(start + i * day + day / 2));
-        double fare = 0, km = 0; int cnt = 0;
-        for (Ride x : rs) {
-            if (x.t < start) continue;
-            v[Math.min(6, (int) ((x.t - start) / day))] += x.fare;
-            cnt++; fare += x.fare; km += x.km();
-        }
-        int best = 0;
-        for (int i = 1; i < 7; i++) if (v[i] > v[best]) best = i;
-
-        LinearLayout c = card(root, 12);
-        label(c, "Last 7 days", 14, TEXT, "sans-serif-medium", 0);
-        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, dp(150));
-        cl.topMargin = dp(8);
-        c.addView(new WeekChart(v, d), cl);
-        LinearLayout stats = row();
-        String[][] st = {{"₹" + Math.round(fare), "Earned"}, {String.valueOf(cnt), "Rides"},
-            {km > 0 ? fmtDist(sp, km) : "\u2013", "Total km"}};
-        for (String[] s : st) {
-            LinearLayout k = col();
-            label(k, s[0], 18, TEXT, "sans-serif-medium", 0);
-            label(k, s[1], 12, SUBTLE, "sans-serif", 0);
-            stats.addView(k, weight());
-        }
-        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
-        sl.topMargin = dp(12);
-        c.addView(stats, sl);
-        if (v[best] > 0) label(c, L("Best day") + ": " + d[best] + "  ·  ₹" + Math.round(v[best]), 13, SUBTLE, "sans-serif", 10);
-    }
-
     void exportCsv(List<Ride> rs) {
         StringBuilder sb = new StringBuilder("date,app,type,fare,pickup_km,drop_km,earn_per_km\n");
         SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
@@ -685,11 +622,11 @@ public class MainActivity extends Activity {
         box.addView(r, lp);
     }
 
-    void money() {
+    void insightsPage() {
         LinearLayout root = newPage();
-        label(root, "Earnings", 22, TEXT, "sans-serif-medium", 0);
-        label(root, "Earnings, expenses and profit.", 13, SUBTLE, "sans-serif", 2);
-        segmented(root, new String[]{"Today", "7 days", "This month"}, period, 12, i -> { period = i; money(); });
+        label(root, "Insights", 24, TEXT, "sans-serif-medium", 0);
+        label(root, "Your earnings, costs and what pays best.", 13, SUBTLE, "sans-serif", 2);
+        segmented(root, new String[]{"Today", "7 days", "Month"}, period, 12, i -> { period = i; insightsPage(); });
 
         long day = 24L * 3600 * 1000, start; int days;
         if (period == 0) { start = midnight(); days = 1; }
@@ -740,9 +677,7 @@ public class MainActivity extends Activity {
         if (fixed > 0) moneyRow(b, "Fixed costs", F("Monthly costs spread over %s days", days), -fixed, false, 12);
         divider(b, 14);
         moneyRow(b, net >= 0 ? "Net profit" : "Net loss", null, net, true, 12);
-
-        insights(root);
-        smart(root);
+        analytics(root, start);
 
         section(root, "Per ride and per km", null, null);
         LinearLayout mc = card(root, 0);
@@ -789,9 +724,195 @@ public class MainActivity extends Activity {
                 .setPositiveButton(L("Delete"), (d, w) -> {
                     List<Entry> all = parseEntries(sp);
                     for (int k = 0; k < all.size(); k++) if (all.get(k).t == e.t && all.get(k).amt == e.amt) { all.remove(k); break; }
-                    saveEntries(all); money();
+                    saveEntries(all); insightsPage();
                 }).show());
         }
+        insightsBottom(root);
+    }
+
+    // ---------- insights sections built on Analytics and AppDay ----------
+    Analytics.Row toRow(Ride x) {
+        return new Analytics.Row(x.t, x.app, x.type, x.fare, x.pickup == null ? Double.NaN : x.pickup, x.drop == null ? Double.NaN : x.drop,
+            x.mins, costPerKm(sp, x.type) * x.km(), true, "", Analytics.area(x.pickupAddr, 2));
+    }
+
+    String hourName(int h) { return (h % 12 == 0 ? 12 : h % 12) + (h < 12 ? " AM" : " PM"); }
+
+    /** Two equal columns of a big number over a caption. */
+    void statPair(LinearLayout c, String[][] vals) {
+        LinearLayout r = row();
+        for (String[] s : vals) {
+            LinearLayout k = col();
+            label(k, s[0], 20, TEXT, "sans-serif-medium", 0);
+            label(k, s[1], 12, SUBTLE, "sans-serif", 0);
+            r.addView(k, weight());
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(8);
+        c.addView(r, lp);
+    }
+
+    void analytics(LinearLayout root, final long start) {
+        final int tok = pageTok;
+        final int minN = Analytics.minSample(sp.getString("insight_min", ""), 5);
+        final List<Analytics.Row> rows = new ArrayList<>();
+        for (Ride x : parseRides(sp)) if (x.t >= start) rows.add(toRow(x));
+        final long now = System.currentTimeMillis();
+        final Map<Long, Long> online = new java.util.HashMap<>();
+        String sess = sp.getString("sess", "");
+        double onlineMs = 0;
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(Analytics.periodStart(start, Analytics.DAY));
+        while (cal.getTimeInMillis() <= now) {
+            long s = cal.getTimeInMillis();
+            cal.add(Calendar.DAY_OF_YEAR, 1);
+            long ms = Sessions.day(sess, s, cal.getTimeInMillis(), now).effective;
+            if (ms > 0) { online.put(Analytics.periodStart(s, Analytics.DAY), ms); onlineMs += ms; }
+        }
+        final Analytics.Group all = Analytics.total(rows, onlineMs / 3600000.0);
+
+        // ---- earnings per hour and per km
+        section(root, "Earnings per hour and per km", null, null);
+        LinearLayout c = card(root, 0);
+        if (all.rides == 0) label(c, "Not enough rides yet", 14, SUBTLE, "sans-serif", 0);
+        else {
+            statPair(c, new String[][]{{Analytics.money(all.netPerHour()), "Net per hour"}, {Analytics.money(all.grossPerHour()), "Earned per hour"}});
+            statPair(c, new String[][]{{Analytics.money(all.netPerKm()), "Net per km"}, {Analytics.money(all.netPerRide()), "Net per ride"}});
+            label(c, "online".equals(all.hoursSource) ? "Per hour uses the time you were online."
+                : "rides".equals(all.hoursSource) ? "Per hour counts only the minutes of the rides themselves, so it reads high." : "Hours are not known yet.", 12, SUBTLE, "sans-serif", 12);
+            label(c, F("Hours from: %s", L("online".equals(all.hoursSource) ? "online time" : "rides".equals(all.hoursSource) ? "ride time" : "nothing yet")), 12, SUBTLE, "sans-serif", 2);
+        }
+
+        // ---- acceptance and the rule that skips most (filled in when the saved offers are read)
+        section(root, "Acceptance", null, null);
+        final LinearLayout accCard = card(root, 0);
+        label(accCard, "Reading your saved offers…", 13, SUBTLE, "sans-serif", 0);
+        final Analytics.Acceptance[] accH = {new Analytics.Acceptance()};
+        final List<Analytics.Count> skipH = new ArrayList<>();
+
+        // ---- best hours
+        section(root, "Best hours", null, null);
+        c = card(root, 0);
+        Analytics.Group[] bh = Analytics.byHour(rows);
+        String[] lb = new String[24], sh = new String[24];
+        float[] vv = new float[24];
+        for (int h = 0; h < 24; h++) {
+            lb[h] = String.valueOf(h);
+            vv[h] = bh[h].rides > 0 ? (float) bh[h].netPerRide() : Float.NaN;
+            sh[h] = hourName(h) + ": " + Analytics.money(bh[h].netPerRide()) + " " + L("net per ride") + ", " + bh[h].rides + " " + L(bh[h].rides == 1 ? "ride" : "rides");
+        }
+        int best = Analytics.bestHour(bh, minN);
+        label(c, best >= 0 ? L("Best hour") + ": " + hourName(best) + "  ·  " + Analytics.money(bh[best].netPerRide()) + " " + L("net per ride")
+            : F("Not enough rides yet. An hour needs %s rides.", String.valueOf(minN)), 14, TEXT, "sans-serif-medium", 0);
+        InsightsView bars = new InsightsView(this, ACCENT, WARN, INPUT_LINE, TEXT, ACCENT_FG);
+        bars.setBars(L("Net per ride by hour"), lb, vv, sh, L("Not enough rides yet"));
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, dp(160));
+        bl.topMargin = dp(8);
+        c.addView(bars, bl);
+        label(c, "Hour of the day, 0 to 23. Tap a bar to read it.", 12, SUBTLE, "sans-serif", 4);
+
+        // ---- best areas (accepted rides only)
+        section(root, "Best areas", null, null);
+        c = card(root, 0);
+        List<Analytics.Group> areas = Analytics.bestAreas(rows, minN);
+        if (areas.isEmpty()) label(c, F("Not enough rides yet. An area needs %s rides.", String.valueOf(minN)), 14, SUBTLE, "sans-serif", 0);
+        for (int i = 0; i < Math.min(5, areas.size()); i++) {
+            Analytics.Group g = areas.get(i);
+            if (i > 0) divider(c, 10);
+            LinearLayout r = row();
+            r.setMinimumHeight(dp(48));
+            r.addView(tv(g.label + "  ·  " + g.rides + " " + L("rides"), 14, TEXT, "sans-serif-medium"), weight());
+            r.addView(tv(Analytics.money(g.netPerRide()), 14, TEXT, "sans-serif-medium"));
+            c.addView(r, new LinearLayout.LayoutParams(-1, -2));
+        }
+        label(c, "Areas come from the pickup addresses of rides you accepted.", 12, SUBTLE, "sans-serif", 8);
+
+        // ---- earnings per day
+        if (period > 0) {
+            section(root, "Earnings per day", null, null);
+            c = card(root, 0);
+            List<Analytics.Group> days = Analytics.byPeriod(rows, Analytics.DAY, online);
+            String[] dl = new String[days.size()], ds = new String[days.size()];
+            float[] dv = new float[days.size()];
+            SimpleDateFormat df = new SimpleDateFormat("d", Locale.getDefault()), dfl = new SimpleDateFormat("d MMM", Locale.getDefault());
+            for (int i = 0; i < days.size(); i++) {
+                Date d = new Date(Long.parseLong(days.get(i).label));
+                dl[i] = df.format(d); dv[i] = (float) days.get(i).gross;
+                ds[i] = dfl.format(d) + ": " + Analytics.money(days.get(i).gross);
+            }
+            InsightsView line = new InsightsView(this, ACCENT_FG, WARN, INPUT_LINE, TEXT, ACCENT);
+            line.setLine(L("Earnings per day"), dl, dv, ds, L("Not enough rides yet"));
+            c.addView(line, new LinearLayout.LayoutParams(-1, dp(160)));
+        }
+
+        // ---- one card per app per day (filled in when the day totals are read)
+        section(root, "Each app, each day", null, null);
+        final LinearLayout appCard = card(root, 0);
+        label(appCard, "Reading your saved offers…", 13, SUBTLE, "sans-serif", 0);
+
+        // ---- share
+        final String title = L("Vamsify insights");
+        button(root, "Share summary", false, 16).setOnClickListener(v -> {
+            int bestNow = Analytics.bestHour(Analytics.byHour(rows), minN);
+            String txt = Analytics.summaryText(title, all, accH[0], Analytics.byApp(rows), skipH, bestNow, 3);
+            startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, txt), null));
+        });
+        button(root, "Export as CSV", false, 8).setOnClickListener(v ->
+            startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, Analytics.csv(rows, "yyyy-MM-dd HH:mm")), L("Export as CSV"))));
+
+        // ---- background work: offers, then the per-app day totals
+        final Context ctx = this;
+        new Thread(() -> {
+            List<Intel.Offer> offers = Store.get(ctx).recent(5000);
+            List<Analytics.Row> orows = new ArrayList<>();
+            for (Intel.Offer o : offers) if (o.ts >= start)
+                orows.add(new Analytics.Row(o.ts, "", o.type, o.fare, o.pickup == null ? Double.NaN : o.pickup, o.drop == null ? Double.NaN : o.drop, o.mins, 0, o.accepted, o.reason, ""));
+            final Analytics.Acceptance acc = Analytics.acceptance(orows);
+            final List<Analytics.Count> skips = Analytics.skipFamilies(orows);
+            runOnUiThread(() -> {
+                if (tok != pageTok || isFinishing()) return;
+                accH[0] = acc; skipH.clear(); skipH.addAll(skips);
+                accCard.removeAllViews();
+                if (acc.offered == 0) { label(accCard, "Not enough offers saved yet.", 14, SUBTLE, "sans-serif", 0); return; }
+                statPair(accCard, new String[][]{{Analytics.num(acc.rate(), 0) + "%", F("Accepted %s of %s offers", String.valueOf(acc.accepted), String.valueOf(acc.offered))},
+                    {skips.isEmpty() ? "–" : String.valueOf(skips.get(0).n), skips.isEmpty() ? L("Nothing skipped") : F("Most skipped by: %s", L(skips.get(0).name))}});
+                for (int i = 1; i < Math.min(3, skips.size()); i++)
+                    label(accCard, L(skips.get(i).name) + "  ·  " + skips.get(i).n, 13, SUBTLE, "sans-serif", i == 1 ? 12 : 2);
+            });
+            try { // per app per day: refresh today's totals, give the database writer a moment, then read the last week
+                long t = System.currentTimeMillis();
+                java.util.TimeZone tz = java.util.TimeZone.getDefault();
+                AppDay.Mileage mile = ty -> Engine.pref(sp, "mile_" + ty, Engine.DEF_MILEAGE[Math.max(0, Arrays.asList(Engine.TYPES).indexOf(ty))]);
+                for (String pkg : sp.getString("pkgs", DEFAULT_PKGS).split(",")) {
+                    if (pkg.trim().isEmpty()) continue;
+                    Store.get(ctx).refreshDay(AppDay.dayKey(t, tz), pkg.trim(), AppDay.dayStart(t, tz), AppDay.nextDay(t, tz), mile,
+                        Engine.pref(sp, "petrol", 105), sp.getString("vehicle", Engine.TYPES[0]));
+                }
+                Thread.sleep(400);
+                final List<AppDay.Card> cards = AppDay.cards(Store.get(ctx).appDays(AppDay.dayKey(t - 7L * 86400000, tz)), p -> {
+                    for (String[] a : APPS) if (a[1].contains(p)) return a[0];
+                    return AppDay.label(p);
+                });
+                runOnUiThread(() -> {
+                    if (tok != pageTok || isFinishing()) return;
+                    appCard.removeAllViews();
+                    if (cards.isEmpty()) { label(appCard, "No app activity recorded yet.", 14, SUBTLE, "sans-serif", 0); return; }
+                    for (int i = 0; i < cards.size(); i++) {
+                        if (i > 0) divider(appCard, 12);
+                        label(appCard, cards.get(i).title, 14, TEXT, "sans-serif-medium", i > 0 ? 12 : 0);
+                        label(appCard, cards.get(i).text, 13, SUBTLE, "sans-serif", 2);
+                    }
+                });
+            } catch (Exception e) { Diag.err("ui:app-day", e); }
+        }).start();
+    }
+
+    /** Insights: what is below the money figures. */
+    void insightsBottom(LinearLayout root) {
+        hours(root);
+        engagement(root);
+        smart(root);
     }
 
     void addEntryDialog() {
@@ -818,26 +939,13 @@ public class MainActivity extends Activity {
                 List<Entry> all = parseEntries(sp);
                 all.add(0, e);
                 saveEntries(all);
-                money();
+                insightsPage();
             }).show();
     }
 
     // =====================================================================
     // screens
     // =====================================================================
-    void show(int t) {
-        tab = t;
-        bottom.setVisibility(View.VISIBLE);
-        for (int i = 0; i < nav.getChildCount(); i++) {
-            LinearLayout item = (LinearLayout) nav.getChildAt(i);
-            int c = i == t ? ON_YELLOW : SUBTLE;
-            item.setBackground(i == t ? shape(ACCENT, R_CONTROL, 0) : null);
-            ((ImageView) item.getChildAt(0)).setColorFilter(c);
-            ((TextView) item.getChildAt(1)).setTextColor(c);
-        }
-        if (t == 0) home(); else if (t == 1) history(); else if (t == 2) money(); else settings();
-    }
-
     // ---------- first-run setup ----------
     static {
         I18n.a("Choose your language", "अपनी भाषा चुनें", "మీ భాషను ఎంచుకోండి");
@@ -864,7 +972,7 @@ public class MainActivity extends Activity {
     void logoInto(ImageView v) {
         try (java.io.InputStream in = getAssets().open("logo.png")) {
             v.setImageBitmap(android.graphics.BitmapFactory.decodeStream(in));
-        } catch (java.io.IOException ex) { /* name only */ }
+        } catch (java.io.IOException ex) { Diag.err("ui:name-only", ex); }
     }
 
     /** A large selectable card (radio style): title, optional subtitle, check mark on the right. */
@@ -873,7 +981,7 @@ public class MainActivity extends Activity {
         c.setPadding(dp(16), dp(14), dp(16), dp(14));
         GradientDrawable g = new GradientDrawable();
         g.setColor(selected ? ACCENT_SOFT : SURFACE);
-        g.setCornerRadius(dp(14));
+        g.setCornerRadius(0);
         g.setStroke(dp(selected ? 2 : 1), selected ? ACCENT : LINE);
         c.setBackground(g);
         if (icon != 0) { // vehicle cards carry their own icon
@@ -910,7 +1018,7 @@ public class MainActivity extends Activity {
     }
 
     void onboard() {
-        bottom.setVisibility(View.GONE);
+        bottom.setVisibility(View.GONE); runBar.setVisibility(View.GONE); content.setAlpha(1f); blocker.setVisibility(View.GONE);
         content.removeAllViews();
         int num = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
         LinearLayout shell = col();
@@ -1008,6 +1116,9 @@ public class MainActivity extends Activity {
             label(body, "Vamsify only works inside the apps you select.", 15, SUBTLE, "sans-serif", 6);
             LinearLayout c = card(body, 20);
             final CheckBox[] boxes = appChecks(c);
+            label(body, "What turning on auto-accept does", 16, TEXT, "sans-serif-medium", 18);
+            label(body, F("It is off until you turn it on. Then it taps Accept for you on rides with a fare of at least ₹%s and a pickup within %s, with a %s second pause first. It holds off when the battery is below %s%%, when there is no internet, and while a ride you accepted is in progress. You can change all of this in Rules.",
+                n(pref(sp, "fare", 0)), fmtDist(sp, pref(sp, "dist", 0)), n(AcceptService.delayMs(sp) / 1000.0), n(pref(sp, "min_battery", 0))), 14, SUBTLE, "sans-serif", 6);
             cta = "Get started";
             next[0] = () -> {
                 sp.edit().putString("pkgs", pkgsFrom(boxes)).putBoolean("onboarded", true).apply();
@@ -1043,7 +1154,7 @@ public class MainActivity extends Activity {
         for (String[] a : APPS)
             if (sp.getString("pkgs", DEFAULT_PKGS).contains(a[1].split(",")[0]))
                 for (String p : a[1].split(","))
-                    try { getPackageManager().getPackageInfo(p, 0); return true; } catch (Exception e) { /* try next */ }
+                    try { getPackageManager().getPackageInfo(p, 0); return true; } catch (Exception e) { Diag.err("ui:try-next", e); }
         return false;
     }
 
@@ -1097,52 +1208,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    String profileInfo() {
-        List<String> parts = new ArrayList<>();
-        if (pref(sp, "fare", 0) > 0) parts.add(F("Min fare ₹%s", n(pref(sp, "fare", 0))));
-        if (pref(sp, "dist", 0) > 0) parts.add(F("Pickup up to %s", fmtDist(sp, pref(sp, "dist", 0))));
-        if (pref(sp, "dropmax", 0) > 0) parts.add(F("Drop up to %s", fmtDist(sp, pref(sp, "dropmax", 0))));
-        if (pref(sp, "perkm", 0) > 0) parts.add(F("At least ₹%s per km", n(pref(sp, "perkm", 0))));
-        return parts.isEmpty() ? L("No limits set") : android.text.TextUtils.join("  ·  ", parts);
-    }
-
-    String prioritySummary() {
-        List<String> p = new ArrayList<>();
-        if (sp.getBoolean("goto_on", false)) p.add("Go To");
-        if (sp.getBoolean("stay_on", false)) p.add("Stay In");
-        String[] sorts = {"Nearest", "Best ₹/km", "Top fare", "Most kept"};
-        p.add(L(sorts[Math.max(0, Math.min(3, PrefsGuard.getInt(sp, "sort", 0)))]));
-        return android.text.TextUtils.join("  →  ", p);
-    }
-
-    String alertsSummary() {
-        List<String> a = new ArrayList<>();
-        if (sp.getBoolean("voice", false) || PrefsGuard.getInt(sp, "speak", 0) > 0) a.add(L("Spoken alerts"));
-        if (sp.getBoolean("flash", false)) a.add(L("Flash"));
-        if (sp.getBoolean("alert", true) || sp.getBoolean("vib_verdict", false)) a.add(L("Vibration"));
-        return a.isEmpty() ? L("Off") : android.text.TextUtils.join("  ·  ", a);
-    }
-
-    /** One line of the "Your rules" card: icon, name, current value; tap to open that settings page. */
-    void ruleRow(LinearLayout card, int icon, String name, String value, int page, boolean first) {
-        if (!first) divider(card, 12);
-        LinearLayout r = row();
-        r.setPadding(0, dp(first ? 0 : 12), 0, 0); r.setMinimumHeight(dp(48));
-        r.addView(badge(icon, ACCENT_SOFT, ACCENT_FG, 36, 0));
-        LinearLayout t = col();
-        t.setPadding(dp(12), 0, dp(8), 0);
-        label(t, name, 14, TEXT, "sans-serif-medium", 0);
-        label(t, value, 12, SUBTLE, "sans-serif", 0);
-        r.addView(t, weight());
-        ImageView chev = new ImageView(this);
-        chev.setImageResource(R.drawable.ic_chevron_right);
-        chev.setColorFilter(SUBTLE);
-        chev.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        r.addView(chev, new LinearLayout.LayoutParams(dp(24), dp(24)));
-        r.setOnClickListener(v -> { settingsPage = page; show(3); });
-        card.addView(r, new LinearLayout.LayoutParams(-1, -2));
-    }
-
     /** Only shown when something stops Vamsify from working; each line fixes itself when tapped. */
     void issuesBanner(LinearLayout p, boolean svc, boolean batt, boolean app) {
         LinearLayout c = card(p, 12);
@@ -1171,18 +1236,13 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** A small tappable tile: icon over a short label. */
-    void tile(LinearLayout row, int icon, String name, Runnable onTap, boolean first) {
-        LinearLayout t = col();
-        t.setGravity(Gravity.CENTER_HORIZONTAL);
-        t.setPadding(dp(8), dp(10), dp(8), dp(10));
-        t.setBackground(shape(SURFACE, R_CARD, LINE));
-        t.addView(badge(icon, ACCENT_SOFT, ACCENT_FG, 36, 0));
-        label(t, name, 12, TEXT, "sans-serif-medium", 8).setGravity(Gravity.CENTER);
-        t.setOnClickListener(v -> onTap.run());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-        if (!first) lp.leftMargin = dp(8);
-        row.addView(t, lp);
+    /** One short line saying what is wrong, for the big switch card. */
+    String issuesText(boolean svc, boolean batt, boolean app) {
+        List<String> bad = new ArrayList<>();
+        if (!svc) bad.add(L("Accessibility service"));
+        if (!batt) bad.add(L("Battery use"));
+        if (!app) bad.add(L("Driver app"));
+        return F("Needs attention: %s", android.text.TextUtils.join(", ", bad));
     }
 
     void home() {
@@ -1193,13 +1253,13 @@ public class MainActivity extends Activity {
         boolean ready = svc && batt && app;
         boolean auto = sp.getBoolean("on", false);
 
-        // ---- app bar: logo, name, live status, help
+        // ---- app bar: logo, name, live status, settings
         LinearLayout head = row();
         ImageView logo = new ImageView(this);
         logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         try (java.io.InputStream in = getAssets().open("logo.png")) {
             logo.setImageBitmap(android.graphics.BitmapFactory.decodeStream(in));
-        } catch (java.io.IOException ex) { /* header just shows the name */ }
+        } catch (java.io.IOException ex) { Diag.err("ui:header-just-shows-the-na", ex); }
         head.addView(logo, new LinearLayout.LayoutParams(dp(36), dp(36)));
         LinearLayout names = col();
         names.setPadding(dp(12), 0, 0, 0);
@@ -1213,20 +1273,39 @@ public class MainActivity extends Activity {
         stat.addView(stxt);
         names.addView(stat);
         head.addView(names, weight());
-        FrameLayout helpBtn = badge(R.drawable.ic_help, SURFACE, TEXT, 48, LINE);
-        helpBtn.setContentDescription(L("Help & guide"));
-        helpBtn.setOnClickListener(v -> { settingsPage = 11; show(3); });
-        head.addView(helpBtn);
+        FrameLayout gear = badge(R.drawable.ic_settings, SURFACE, TEXT, 48, LINE);
+        gear.setContentDescription(L("Settings"));
+        gear.setOnClickListener(v -> openSettings());
+        head.addView(gear);
         root.addView(head);
-        // support only: long-press the name for technical details
-        name.setOnLongClickListener(v -> {
-            new AlertDialog.Builder(this).setMessage("connected: " + AcceptService.connected
-                + "\nevents: " + AcceptService.events + "\nlast app: " + AcceptService.lastPkg
-                + "\n\n" + redacted(sp))
-                .setPositiveButton(L("Share this screen"), (d, w) -> startActivity(Intent.createChooser(
-                    new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, redacted(sp)), null))).show();
-            return true;
-        });
+        name.setOnLongClickListener(v -> { supportDialog(); return true; }); // support only: technical details
+
+        LinearLayout controls = col(), info = col();
+
+        // ---- the main control: one big switch, with the reason under it
+        LinearLayout cc = card(controls, 12);
+        LinearLayout r1 = row();
+        r1.setMinimumHeight(dp(72));
+        r1.addView(badge(R.drawable.ic_bolt, auto ? OK_SOFT : ACCENT_SOFT, auto ? OK : ACCENT_FG, 44, 0));
+        LinearLayout t1 = col();
+        t1.setPadding(dp(14), 0, dp(8), 0);
+        label(t1, auto ? "Auto-accept is on" : "Auto-accept is paused", 18, TEXT, "sans-serif-medium", 0);
+        String gd = sp.getString("guard", "");
+        String why; int whyColor = SUBTLE;
+        if (auto && !gd.isEmpty()) { why = gd; whyColor = WARN; }
+        else if (ready) why = L("Ready");
+        else { why = issuesText(svc, batt, app); whyColor = WARN; }
+        TextView wt = label(t1, why, 13, whyColor, "sans-serif", 2);
+        wt.setText(why); // already translated
+        r1.addView(t1, weight());
+        final Switch on = toggle(auto);
+        on.setContentDescription(L("Auto-accept"));
+        on.setMinimumHeight(dp(48));
+        on.setOnCheckedChangeListener((v, c) -> { sp.edit().putBoolean("on", c).apply(); v.post(this::home); });
+        r1.addView(on);
+        r1.setOnClickListener(v -> on.toggle());
+        cc.addView(r1);
+        if (!sp.getBoolean("run", true)) on.setEnabled(false); // stopped: nothing can be changed until the app is started
 
         // ---- today's numbers
         double fare = 0, km = 0, keepSum = 0; int cnt = 0;
@@ -1235,9 +1314,7 @@ public class MainActivity extends Activity {
             cnt++; fare += x.fare; km += x.km();
             keepSum += x.fare - costPerKm(sp, x.type) * x.km();
         }
-
-        // ---- earnings summary: gross, net, cost, distance and earnings per km, with the daily goal built in
-        LinearLayout hero = card(root, 12);
+        LinearLayout hero = card(info, 12);
         LinearLayout top = row();
         top.addView(tv("Today's earnings", 14, SUBTLE, "sans-serif"), weight());
         TextView date = tv(new SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(new Date()), 12, SUBTLE, "sans-serif");
@@ -1279,71 +1356,8 @@ public class MainActivity extends Activity {
             stats.addView(c, weight());
         }
         hero.addView(stats);
-        ongoingCard(root);
-
-        LinearLayout controls = col(), info = col();
-
-        // ---- the main control: auto-accept, and the earnings chip under it
-        LinearLayout cc = card(controls, 12);
-        LinearLayout r1 = row();
-        r1.addView(badge(R.drawable.ic_bolt, auto ? OK_SOFT : ACCENT_SOFT, auto ? OK : ACCENT_FG, 40, 0));
-        LinearLayout t1 = col();
-        t1.setPadding(dp(14), 0, dp(8), 0);
-        label(t1, auto ? "Auto-accept is on" : "Auto-accept is paused", 17, TEXT, "sans-serif-medium", 0);
-        label(t1, "Accept rides that match your filters", 13, SUBTLE, "sans-serif", 2);
-        r1.addView(t1, weight());
-        Switch on = toggle(auto);
-        on.setContentDescription(L("Auto-accept"));
-        on.setOnCheckedChangeListener((v, c) -> { sp.edit().putBoolean("on", c).apply(); v.post(this::home); });
-        r1.addView(on);
-        cc.addView(r1);
-        divider(cc, 14);
-        ((LinearLayout.LayoutParams) cc.getChildAt(cc.getChildCount() - 1).getLayoutParams()).bottomMargin = dp(14);
-        boolean running = sp.getBoolean("run", true);
-        button(cc, running ? "Stop the app" : "Start the app", !running, 0).setOnClickListener(v -> { sp.edit().putBoolean("run", !running).apply(); home(); });
-        label(cc, running ? "Stop it when you are not driving. It then reads nothing and uses no battery in the background."
-            : "Stopped. Nothing is read or tracked until you start it.", 12, SUBTLE, "sans-serif", 6);
-        LinearLayout r2 = row();
-        r2.addView(badge(R.drawable.ic_trending_up, ACCENT_SOFT, ACCENT_FG, 40, 0));
-        LinearLayout t2 = col();
-        t2.setPadding(dp(14), 0, dp(8), 0);
-        label(t2, "Earnings chip", 15, TEXT, "sans-serif-medium", 0);
-        label(t2, "Show fare, fuel cost and a worth-it rating on every ride request", 12, SUBTLE, "sans-serif", 2);
-        r2.addView(t2, weight());
-        Switch chipSw = toggle(sp.getBoolean("chip", true));
-        chipSw.setContentDescription(L("Earnings chip"));
-        chipSw.setOnCheckedChangeListener((v, c) -> sp.edit().putBoolean("chip", c).apply());
-        r2.addView(chipSw);
-        cc.addView(r2);
-
-        if (!ready) issuesBanner(controls, svc, batt, app);
-
-        // ---- shortcuts
-        LinearLayout tiles = row();
-        tile(tiles, R.drawable.ic_car, "Sample ride", () -> {
-            if (AcceptService.instance == null) Toast.makeText(this, L("Turn on the service first"), Toast.LENGTH_LONG).show();
-            else startActivity(new Intent(this, SampleActivity.class)); // a test screen with several cards
-        }, true);
-        tile(tiles, R.drawable.ic_tune, "Filters", () -> { settingsPage = 0; show(3); }, false);
-        tile(tiles, R.drawable.ic_palette, "Chip style", () -> { settingsPage = 9; show(3); }, false);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
-        tlp.topMargin = dp(12);
-        controls.addView(tiles, tlp);
-
-        hours(info); // attendance first: easy to find
-        engagement(info); // below the controls, so the auto-accept switch stays on the first screen
-
-        // ---- the rules in force, so nothing is hidden in a menu
-        section(info, "Your rules", "Edit", () -> { settingsPage = -1; show(3); });
-        LinearLayout rules = card(info, 0);
-        ruleRow(rules, R.drawable.ic_tune, L("Filters"), profileInfo(), 0, true);
-        ruleRow(rules, R.drawable.ic_place, L("Priority"), prioritySummary(), 1, false);
-        ruleRow(rules, R.drawable.ic_palette, L("Chip style"), sectionSummaryExtra(9), 9, false);
-        ruleRow(rules, R.drawable.ic_notifications, L("Alerts"), alertsSummary(), 10, false);
-        ruleRow(rules, R.drawable.ic_settings, L("Language"), LANG_NAMES[Math.max(0, Arrays.asList(LANGS).indexOf(sp.getString("lang", "en")))], 7, false);
-
-        section(info, "Recent rides", "View all", () -> show(1));
-        rideList(card(info, 0), 3);
+        ongoingCard(info);
+        if (!ready) issuesBanner(info, svc, batt, app);
 
         if (sp.getBoolean("onehand", false)) { root.addView(info); root.addView(controls); } // controls within thumb reach
         else { root.addView(controls); root.addView(info); }
@@ -1352,7 +1366,7 @@ public class MainActivity extends Activity {
     // ---------- ride details ----------
     long detailT = 0; // the ride whose details are open on the History tab; 0 = none
 
-    void openRide(long t) { detailT = t; show(1); }
+    void openRide(long t) { detailT = t; show(2); }
 
     void kv(LinearLayout box, String k, String v, boolean bold, int top) {
         LinearLayout r = row();
@@ -1377,7 +1391,7 @@ public class MainActivity extends Activity {
     void rideDetail() {
         Ride found = null;
         for (Ride r : parseAllRides(sp)) if (r.t == detailT) { found = r; break; }
-        if (found == null) { detailT = 0; history(); return; }
+        if (found == null) { detailT = 0; trips(); return; }
         final Ride x = found;
         LinearLayout root = newPage();
 
@@ -1385,7 +1399,7 @@ public class MainActivity extends Activity {
         FrameLayout backBtn = badge(R.drawable.ic_chevron_right, SURFACE, TEXT, 40, LINE);
         backBtn.setRotation(180);
         backBtn.setContentDescription(L("Back"));
-        backBtn.setOnClickListener(v -> { detailT = 0; history(); });
+        backBtn.setOnClickListener(v -> { detailT = 0; trips(); });
         head.addView(backBtn);
         TextView title = tv("Ride details", 20, TEXT, "sans-serif-medium");
         title.setPadding(dp(12), 0, 0, 0);
@@ -1461,7 +1475,7 @@ public class MainActivity extends Activity {
         button(root, "Delete ride", false, 12).setOnClickListener(v -> new AlertDialog.Builder(this)
             .setMessage(L("Delete this ride from your history?"))
             .setNegativeButton(L("Cancel"), null)
-            .setPositiveButton(L("Delete"), (d, w) -> { setRideStatus(sp, x.t, null); detailT = 0; history(); }).show());
+            .setPositiveButton(L("Delete"), (d, w) -> { setRideStatus(sp, x.t, null); detailT = 0; trips(); }).show());
     }
 
     /** Home: the ride you accepted and have not closed yet. */
@@ -1500,7 +1514,7 @@ public class MainActivity extends Activity {
             nice.setOnClickListener(v -> {
                 String seen = sp.getString("ach_seen", "");
                 sp.edit().putString("ach_seen", seen.isEmpty() ? nb.id : seen + "," + nb.id).apply();
-                home();
+                insightsPage();
             });
         }
 
@@ -1596,41 +1610,57 @@ public class MainActivity extends Activity {
         c.setContentDescription(L("Today's hours") + ": " + L("Effective hours") + " " + Sessions.dur(d.effective) + ", " + L("Gross hours") + " " + Sessions.dur(d.gross));
     }
 
+    /** The timetable, one day per page: the last 30 days that have sessions, newest first. */
     void timetable() {
-        ScrollView sv = new ScrollView(this);
-        LinearLayout box = col();
-        box.setPadding(dp(20), dp(18), dp(20), dp(8));
-        sv.addView(box);
-        label(box, "Timetable", 20, TEXT, "sans-serif-medium", 0);
-        SimpleDateFormat tf = new SimpleDateFormat("h:mm:ss a", Locale.getDefault()), df = new SimpleDateFormat("EEE d MMM", Locale.getDefault());
-        long now = System.currentTimeMillis();
-        String s = sp.getString("sess", "");
+        final SimpleDateFormat tf = new SimpleDateFormat("h:mm a", Locale.getDefault()), df = new SimpleDateFormat("EEE d MMM", Locale.getDefault());
+        final long now = System.currentTimeMillis();
+        final String s = sp.getString("sess", "");
         final long cap = Sessions.cap(pref(sp, "hours_cap", 4));
-        boolean any = false;
-        for (int back = 0; back < 7; back++) {
+        final List<long[]> days = new ArrayList<>();
+        for (int back = 0; back < 30; back++) {
             long[] b = dayBounds(back);
+            if (!Sessions.day(s, b[0], b[1], now).rows.isEmpty()) days.add(b);
+        }
+        ScrollView sv = new ScrollView(this);
+        final LinearLayout box = col();
+        box.setPadding(dp(16), dp(16), dp(16), dp(8));
+        sv.addView(box);
+        final int[] at = {0};
+        final Runnable[] draw = new Runnable[1];
+        draw[0] = () -> {
+            box.removeAllViews();
+            label(box, "Timetable", 20, TEXT, "sans-serif-medium", 0);
+            if (days.isEmpty()) {
+                label(box, "No sessions yet. The timetable starts when you go on duty or open your driver app.", 14, SUBTLE, "sans-serif", 12);
+                String seen = sp.getString("duty_dbg", "");
+                label(box, seen.isEmpty() ? L("No duty or online label has been seen in the driver app yet.") : L("Seen in the driver app") + ": " + seen, 12, SUBTLE, "sans-serif", 8);
+                return;
+            }
+            long[] b = days.get(at[0]);
             Sessions.Day d = Sessions.day(s, b[0], b[1], now);
-            if (d.rows.isEmpty()) continue;
-            any = true;
-            label(box, df.format(new Date(b[0])), 14, TEXT, "sans-serif-medium", 18);
+            label(box, df.format(new Date(b[0])), 16, TEXT, "sans-serif-medium", 16);
+            label(box, F("Day %s of %s", String.valueOf(at[0] + 1), String.valueOf(days.size())), 12, SUBTLE, "sans-serif", 2);
             for (long[] x : d.rows) {
                 LinearLayout r = row();
+                r.setMinimumHeight(dp(48));
                 r.addView(tv("\u2199  " + tf.format(new Date(x[0])), 14, OK, "sans-serif-medium"), weight());
                 r.addView(tv("\u2197  " + (d.open && x == d.rows.get(d.rows.size() - 1) && x[1] >= now - 1000 ? L("now") : tf.format(new Date(x[1]))), 14, WARN, "sans-serif-medium"), weight());
-                LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
-                rl.topMargin = dp(8);
-                box.addView(r, rl);
+                box.addView(r, new LinearLayout.LayoutParams(-1, -2));
             }
             label(box, L("Effective hours") + " " + Sessions.dur(d.effective) + "  \u00b7  " + L("Gross hours") + " " + Sessions.dur(d.gross), 12, d.overCap(cap) ? WARN : SUBTLE, "sans-serif", 8);
-        }
-        if (!any) {
-            label(box, "No sessions yet. The timetable starts when you go on duty or open your driver app.", 13, SUBTLE, "sans-serif", 12);
-            String seen = sp.getString("duty_dbg", "");
-            label(box, seen.isEmpty() ? L("No duty or online label has been seen in the driver app yet.") : L("Seen in the driver app") + ": " + seen, 12, SUBTLE, "sans-serif", 10);
-        }
+            LinearLayout nav2 = row();
+            Button older = button(nav2, "Previous day", false, 16), newer = button(nav2, "Next day", false, 16);
+            LinearLayout.LayoutParams ol = (LinearLayout.LayoutParams) older.getLayoutParams(), nl = (LinearLayout.LayoutParams) newer.getLayoutParams();
+            ol.width = 0; ol.weight = 1; ol.rightMargin = dp(4); nl.width = 0; nl.weight = 1; nl.leftMargin = dp(4);
+            older.setEnabled(at[0] < days.size() - 1); newer.setEnabled(at[0] > 0);
+            older.setOnClickListener(v -> { at[0]++; draw[0].run(); });
+            newer.setOnClickListener(v -> { at[0]--; draw[0].run(); });
+            box.addView(nav2, new LinearLayout.LayoutParams(-1, -2));
+        };
+        draw[0].run();
         AlertDialog dlg = new AlertDialog.Builder(this).setView(sv).setPositiveButton(L("Close"), null).create();
         dlg.show();
-        dlg.getWindow().setBackgroundDrawable(shape(SURFACE, 16, LINE));
+        dlg.getWindow().setBackgroundDrawable(shape(SURFACE, 0, LINE));
         dlg.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ACCENT_FG);
     }
 
@@ -1725,52 +1755,108 @@ public class MainActivity extends Activity {
         c.setContentDescription(L("Ongoing ride") + ", \u20b9" + Math.round(x.fare));
     }
 
-    // ---------- history ----------
-    void history() {
-        if (detailT > 0) { rideDetail(); return; }
-        LinearLayout root = newPage();
-        label(root, "Ride history", 24, TEXT, "sans-serif-medium", 0);
-        List<Ride> rs = parseRides(sp);
-        double total = 0;
-        for (Ride x : rs) total += x.fare;
-        label(root, rs.isEmpty() ? L("Nothing here yet.") : rs.size() + " " + L("rides") + "  ·  ₹" + Math.round(total) + " " + L("total"), 14, SUBTLE, "sans-serif", 4);
-        weekCard(root, rs);
+    // ---------- trips: accepted and skipped rides, newest first ----------
+    int tripPeriod = 0; // 0 today, 1 week, 2 all
 
-        String sk = sp.getString("skips", "");
-        if (!sk.isEmpty()) {
-            section(root, "Recently skipped", null, null);
-            LinearLayout c = card(root, 0);
-            SimpleDateFormat f = new SimpleDateFormat("d MMM, h:mm a", Locale.getDefault());
-            String[] lines = sk.split("\n");
-            for (int i = 0; i < Math.min(20, lines.length); i++) {
-                String[] r = lines[i].split("\\|", 3);
-                if (r.length < 3) continue;
-                if (i > 0) divider(c, 10);
-                label(c, "₹" + n(Double.parseDouble(r[2])) + "  ·  " + f.format(new Date(Long.parseLong(r[0]))), 14, TEXT, "sans-serif-medium", i > 0 ? 10 : 0);
-                label(c, r[1], 13, SUBTLE, "sans-serif", 2);
-            }
-        }
+    static final class TripItem { long t; Ride ride; String reason = ""; double fare; }
 
-        section(root, "All rides", null, null);
-        rideList(card(root, 0), 50);
-        if (!rs.isEmpty()) {
-            button(root, "Export as CSV", false, 16).setOnClickListener(v -> exportCsv(rs));
-            button(root, "Clear history", false, 12).setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setMessage(L("Clear all accepted-ride history?"))
-                .setNegativeButton(L("Cancel"), null)
-                .setPositiveButton(L("Clear"), (d, w) -> { sp.edit().remove("hist").remove("skips").apply(); history(); }).show());
-        }
+    /** One accepted ride as a tappable row (opens the ride details). */
+    void rideRow(LinearLayout box, Ride x, SimpleDateFormat f, boolean first) {
+        double pk = x.perKm(), fuel = costPerKm(sp, x.type) * x.km(), keep = x.fare - fuel;
+        if (!first) divider(box, 0);
+        LinearLayout r = row();
+        r.setMinimumHeight(dp(56));
+        r.setPadding(0, dp(12), 0, dp(12));
+        r.addView(badge(vehicleIcon(x.type), ACCENT_SOFT, ACCENT_FG, 44, 0));
+        LinearLayout c = col();
+        c.setPadding(dp(12), 0, dp(8), 0);
+        String money = "₹" + Math.round(x.fare);
+        label(c, Double.isNaN(pk) ? money : money + "  ·  ₹" + String.format(Locale.US, "%.2f", pk) + "/km", 16, TEXT, "sans-serif-medium", 0);
+        label(c, x.app + "  ·  " + L(x.type) + "  ·  " + f.format(new Date(x.t)) + (x.ongoing() || x.cancelled() ? "  ·  " + L(x.state()) : ""), 13, x.ongoing() ? ACCENT_FG : x.cancelled() ? WARN : SUBTLE, "sans-serif", 2);
+        if (!Double.isNaN(pk)) label(c, fmtDist(sp, x.km()) + "  ·  " + L("fuel") + " ₹" + Math.round(fuel)
+            + "  ·  " + L("you keep") + " ₹" + Math.round(keep), 13, SUBTLE, "sans-serif", 0);
+        r.addView(c, weight());
+        if (!Double.isNaN(pk)) r.addView(chip(verdict(pk, targetFor(sp, x.type))));
+        final long rideT = x.t;
+        r.setOnClickListener(v -> openRide(rideT));
+        r.setContentDescription(L("Ride details") + ", ₹" + Math.round(x.fare) + ", " + x.app);
+        box.addView(r, new LinearLayout.LayoutParams(-1, -2));
     }
 
-    // ---------- settings: a short menu, each group on its own one-screen page ----------
-    static final String[] SECTIONS = {"Ride filters", "Go To & Stay In", "Accept speed", "Earnings targets", "Vehicle & fuel", "Costs & mileage",
-        "Goals & alerts", "Display & language", "Driver apps", "Chip style", "Accessibility", "Help & guide", "Time profiles", "Shift & safety", "Backup & profiles",
-        "Fare & trip limits", "Profit & daily limits", "More options", "Advanced"};
-    static final int[] SECTION_ICONS = {R.drawable.ic_tune, R.drawable.ic_place, R.drawable.ic_bolt, R.drawable.ic_trending_up, R.drawable.ic_car,
-        R.drawable.ic_wallet, R.drawable.ic_notifications, R.drawable.ic_settings, R.drawable.ic_check_circle,
-        R.drawable.ic_palette, R.drawable.ic_accessibility, R.drawable.ic_help,
-        R.drawable.ic_history, R.drawable.ic_check_circle, R.drawable.ic_settings,
-        R.drawable.ic_tune, R.drawable.ic_trending_up, R.drawable.ic_settings, R.drawable.ic_bolt};
+    /** A ride auto-accept skipped, with the reason. Not tappable: only the reason and fare are kept. */
+    void skipRow(LinearLayout box, TripItem s, SimpleDateFormat f, boolean first) {
+        if (!first) divider(box, 0);
+        LinearLayout r = row();
+        r.setMinimumHeight(dp(56));
+        r.setPadding(0, dp(12), 0, dp(12));
+        r.addView(badge(R.drawable.ic_error, WARN_SOFT, WARN, 44, 0));
+        LinearLayout c = col();
+        c.setPadding(dp(12), 0, dp(8), 0);
+        label(c, "₹" + n(s.fare) + "  ·  " + L("Skipped"), 16, TEXT, "sans-serif-medium", 0);
+        label(c, f.format(new Date(s.t)), 13, SUBTLE, "sans-serif", 2);
+        label(c, s.reason, 13, WARN, "sans-serif", 0);
+        r.addView(c, weight());
+        box.addView(r, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    void trips() {
+        if (detailT > 0) { rideDetail(); return; }
+        LinearLayout root = newPage();
+        label(root, "Trips", 24, TEXT, "sans-serif-medium", 0);
+        segmented(root, new String[]{"Today", "Week", "All"}, tripPeriod, 12, i -> { tripPeriod = i; trips(); });
+        long day = 24L * 3600 * 1000;
+        long start = tripPeriod == 0 ? midnight() : tripPeriod == 1 ? midnight() - 6 * day : 0;
+
+        List<TripItem> items = new ArrayList<>();
+        double total = 0; int rideCount = 0, skipCount = 0;
+        for (Ride x : parseAllRides(sp)) {
+            if (x.t < start) continue;
+            TripItem it = new TripItem(); it.t = x.t; it.ride = x; it.fare = x.fare;
+            items.add(it);
+            if (!x.cancelled()) { rideCount++; total += x.fare; }
+        }
+        for (String ln : sp.getString("skips", "").split("\n")) {
+            String[] r = ln.split("\\|", 3);
+            if (r.length < 3) continue;
+            try {
+                TripItem it = new TripItem(); it.t = Long.parseLong(r[0]); it.reason = r[1]; it.fare = Double.parseDouble(r[2]);
+                if (it.t < start) continue;
+                items.add(it); skipCount++;
+            } catch (Exception e) { Diag.err("ui:skip-bad-record", e); }
+        }
+        java.util.Collections.sort(items, (a, b) -> Long.compare(b.t, a.t));
+        label(root, rideCount == 0 && skipCount == 0 ? L("Nothing here yet.")
+            : rideCount + " " + L(rideCount == 1 ? "ride" : "rides") + "  ·  ₹" + Math.round(total) + "  ·  " + skipCount + " " + L("skipped"), 14, SUBTLE, "sans-serif", 10);
+
+        LinearLayout box = card(root, 12);
+        if (items.isEmpty()) {
+            LinearLayout e = col();
+            e.setGravity(Gravity.CENTER_HORIZONTAL);
+            e.setPadding(0, dp(12), 0, dp(12));
+            e.addView(badge(R.drawable.ic_history, ACCENT_SOFT, ACCENT_FG, 56, 0));
+            label(e, "No rides accepted yet", 16, TEXT, "sans-serif-medium", 12).setGravity(Gravity.CENTER);
+            label(e, "Accepted rides appear here with your earnings and a worth-it rating.", 13, SUBTLE, "sans-serif", 4).setGravity(Gravity.CENTER);
+            box.addView(e);
+        } else {
+            SimpleDateFormat f = new SimpleDateFormat(tripPeriod == 0 ? "h:mm a" : "d MMM, h:mm a", Locale.getDefault());
+            int max = 100;
+            for (int i = 0; i < Math.min(max, items.size()); i++) {
+                TripItem it = items.get(i);
+                if (it.ride != null) rideRow(box, it.ride, f, i == 0); else skipRow(box, it, f, i == 0);
+            }
+            if (items.size() > max) label(box, F("Showing the latest %s.", String.valueOf(max)), 12, SUBTLE, "sans-serif", 10);
+        }
+
+        final List<Ride> rs = parseRides(sp);
+        button(root, "More", false, 16).setOnClickListener(v -> new AlertDialog.Builder(this)
+            .setItems(new CharSequence[]{L("Export as CSV"), L("Clear history")}, (d, w) -> {
+                if (w == 0) exportCsv(rs);
+                else new AlertDialog.Builder(this).setMessage(L("Clear all accepted-ride history?"))
+                    .setNegativeButton(L("Cancel"), null)
+                    .setPositiveButton(L("Clear"), (d2, w2) -> { sp.edit().remove("hist").remove("skips").apply(); trips(); }).show();
+            }).show());
+    }
+
     static {
         // v2 filters, profiles, breaks
         I18n.a("Best pickup areas", "सबसे अच्छे पिकअप क्षेत्र", "ఉత్తమ పికప్ ప్రాంతాలు");
@@ -1855,15 +1941,6 @@ public class MainActivity extends Activity {
         I18n.a("Off", "बंद", "ఆఫ్");
     }
 
-    static final int[] ORDER = {0, 1, 9, 4, 6, 10, 7, 8, 11, 18};          // main menu; the numbers are the page ids
-    static final int[] ADV_ORDER = {2, 15, 16, 3, 5, 12, 13, 14, 17};      // the Advanced list
-    /** Where Back goes from a page: Advanced pages return to the Advanced list, everything else to the main menu. */
-    static int parentOf(int page) { for (int p : ADV_ORDER) if (p == page) return 18; return -1; }
-    String countSet(String... keys) {
-        int n = 0;
-        for (String k : keys) if (pref(sp, k, 0) != 0) n++;
-        return n == 0 ? L("Off") : n + " " + L("active");
-    }
 
     Bitmap logoBitmap() {
         try (java.io.InputStream in = getAssets().open("logo.png")) { return android.graphics.BitmapFactory.decodeStream(in); }
@@ -1889,59 +1966,8 @@ public class MainActivity extends Activity {
         else Toast.makeText(this, L(driverAppInstalled() ? "Everything is set up" : "No selected driver app found on this phone."), Toast.LENGTH_LONG).show();
     }
 
-    String sectionSummaryExtra(int i) {
-        String[] sizes = {"Small", "Medium", "Large", "Extra large"}, texts = {"Normal", "Large", "Larger", "Largest"};
-        if (i == 9) return L(ChipView.STYLES[Math.max(0, Math.min(3, PrefsGuard.getInt(sp, "chip_style", 1)))]) + "  ·  " + L(sizes[Math.max(0, Math.min(3, PrefsGuard.getInt(sp, "chip_size", 1)))]);
-        if (i == 10) {
-            int ts = sp.contains("text_scale") ? PrefsGuard.getInt(sp, "text_scale", 0) : (sp.getBoolean("large", false) ? 1 : 0);
-            return L(texts[Math.max(0, Math.min(3, ts))]) + (PrefsGuard.getInt(sp, "speak", 0) > 0 ? "  ·  " + L("Spoken alerts") : "");
-        }
-        return L("Quick guide");
-    }
-
-    int settingsPage = -1; // -1 = menu
     int testVerdict = 2;  // the next alert the Test button plays: 2 Worth it, 1 Average, 0 Low
 
-    void settings() { if (settingsPage < 0) settingsMenu(false); else if (settingsPage == 18) settingsMenu(true); else settingsSection(settingsPage); }
-
-    String sectionSummary(int i) {
-        switch (i) {
-            case 0: return profileInfo();
-            case 1: {
-                List<String> on = new ArrayList<>();
-                if (sp.getBoolean("goto_on", false)) on.add("Go To");
-                if (sp.getBoolean("stay_on", false)) on.add("Stay In");
-                return on.isEmpty() ? L("Off") : android.text.TextUtils.join("  ·  ", on);
-            }
-            case 2: {
-                String s = F("Delay %s s", n(pref(sp, "delay", 300) / 1000));
-                double near = pref(sp, "near", 0);
-                return near > 0 ? s + "  ·  " + F("Instant within %s", fmtDist(sp, near)) : s;
-            }
-            case 3: {
-                double t = pref(sp, "target", 8);
-                return L("Bike") + " ₹" + n(pref(sp, "target_Bike", t)) + "  ·  " + L("Auto") + " ₹" + n(pref(sp, "target_Auto", t))
-                    + "  ·  " + L("Car") + " ₹" + n(pref(sp, "target_Car", t));
-            }
-            case 4: return L(VNAMES[Math.max(0, Arrays.asList(TYPES).indexOf(sp.getString("vehicle", "Bike")))]) + "  ·  ₹" + n(pref(sp, "petrol", 105)) + "/L";
-            case 5: return n(pref(sp, "mile_Bike", 45)) + "  ·  " + n(pref(sp, "mile_Auto", 25)) + "  ·  " + n(pref(sp, "mile_Car", 15)) + " km/L";
-            case 6: return pref(sp, "goal", 0) > 0 ? "₹" + n(pref(sp, "goal", 0)) + " / " + L("Daily goal").toLowerCase() : L("No goal");
-            case 7: return LANG_NAMES[Math.max(0, Arrays.asList(LANGS).indexOf(sp.getString("lang", "en")))];
-            case 9: case 10: case 11: return sectionSummaryExtra(i);
-            case 12: { int n = 0; for (String sl : SLOTS) for (String k : new String[]{"fare", "dist", "perkm"}) if (!sp.getString("tp_" + sl + "_" + k, "").isEmpty()) { n++; break; } return n == 0 ? L("Off") : n + " " + L("active"); }
-            case 13: return !sp.getString("shift_from", "").isEmpty() ? sp.getString("shift_from", "") + ":00 - " + sp.getString("shift_to", "") + ":00" : L("No shift set");
-            case 14: return L("Save, restore, share");
-            case 15: return countSet("rejlo", "rejhi", "maxfare", "mintrip", "maxtrip", "maxmins");
-            case 16: return countSet("minprofit", "minnetkm", "minhr", "dayrides", "daykm");
-            case 17: return L("Notifications, layout, strict rules");
-            case 18: return L("Speed, limits, targets, backup");
-            default: {
-                List<String> on = new ArrayList<>();
-                for (String[] a : APPS) if (sp.getString("pkgs", DEFAULT_PKGS).contains(a[1].split(",")[0])) on.add(a[0]);
-                return android.text.TextUtils.join(", ", on);
-            }
-        }
-    }
 
     // ---------- time profiles: Weekend > Night (22-5) > Peak (7-10, 17-21) > normal; a blank field falls back to the base filter ----------
     static final String[] SLOTS = {"peak", "night", "weekend"}, SLOT_NAMES = {"Peak hours (7-10 AM, 5-9 PM)", "Night (10 PM - 5 AM)", "Weekend"};
@@ -1959,7 +1985,7 @@ public class MainActivity extends Activity {
     String backupText() {
         org.json.JSONObject o = new org.json.JSONObject();
         try { for (Map.Entry<String, ?> e : sp.getAll().entrySet()) if (!Safety.secretKey(e.getKey())) o.put(e.getKey(), e.getValue()); }   // never the PIN
-        catch (Exception ex) { /* skip */ }
+        catch (Exception ex) { Diag.err("ui:skip", ex); }
         return o.toString();
     }
 
@@ -2028,35 +2054,6 @@ public class MainActivity extends Activity {
         sp.edit().putString("zones", sb.toString()).apply();
     }
 
-    /** Groups stored pickups into ~1 km cells; top 3 by total fare, optionally only rides from this hour +/- 1. */
-    void zoneRows(LinearLayout c, boolean nowOnly) {
-        int hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        Map<String, double[]> cells = new LinkedHashMap<>(); // count, total fare, lat sum, lon sum
-        Map<String, String> names = new LinkedHashMap<>();
-        for (String row : sp.getString("zones", "").split("\n")) {
-            String[] r = row.split("\\|", 5);
-            if (r.length < 5) continue;
-            try {
-                double la = Double.parseDouble(r[0]), lo = Double.parseDouble(r[1]), f = Double.parseDouble(r[2]);
-                int h = Integer.parseInt(r[3]);
-                if (nowOnly && Math.min(Math.abs(h - hr), 24 - Math.abs(h - hr)) > 1) continue;
-                String k = Math.round(la * 100) + "," + Math.round(lo * 100);
-                double[] a = cells.get(k);
-                if (a == null) { a = new double[4]; cells.put(k, a); names.put(k, r[4]); }
-                a[0]++; a[1] += f; a[2] += la; a[3] += lo;
-            } catch (Exception e) { /* skip bad record */ }
-        }
-        List<Map.Entry<String, double[]>> top = new ArrayList<>(cells.entrySet());
-        java.util.Collections.sort(top, (x, y) -> Double.compare(y.getValue()[1], x.getValue()[1]));
-        if (top.isEmpty()) { label(c, nowOnly ? "No pickups around this hour yet." : "No pickup areas yet. They fill in as rides are accepted.", 13, SUBTLE, "sans-serif", 6); return; }
-        for (int i = 0; i < Math.min(3, top.size()); i++) {
-            double[] a = top.get(i).getValue();
-            final double la = a[2] / a[0], lo = a[3] / a[0];
-            final String nm = names.get(top.get(i).getKey());
-            TextView t = label(c, nm + "  ·  " + (int) a[0] + " " + L("rides") + "  ·  ₹" + Math.round(a[1] / a[0]) + " " + L("avg"), 14, ACCENT_FG, "sans-serif-medium", 8);
-            t.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:" + la + "," + lo + "?q=" + la + "," + lo + "(" + android.net.Uri.encode(nm) + ")"))));
-        }
-    }
 
     // ---------- optional cloud backup: locked on the phone with a passphrase, sent only when a button is tapped ----------
     /** A heading with a short line under it, used by the cards below so every block looks the same. */
@@ -2156,7 +2153,7 @@ public class MainActivity extends Activity {
                     android.location.Location l = AcceptService.lastLocation(ctx);
                     if (l != null) wt = Chaining.rank(sp.getString("zones", ""), l.getLatitude(), l.getLongitude(), now.get(Calendar.HOUR_OF_DAY), 6, 2, 3);
                 }
-            } catch (Exception e) { /* no location: no places */ }
+            } catch (Exception e) { Diag.err("ui:no-location-no-places", e); }
             final List<Chaining.Area> wait = wt;
             runOnUiThread(() -> {
                 if (isFinishing() || loading.getParent() == null) return;
@@ -2208,7 +2205,7 @@ public class MainActivity extends Activity {
                 String.valueOf(s.after.accepted), String.valueOf(s.after.offers), String.valueOf(s.before.accepted),
                 String.format(Locale.US, "%.1f", s.before.perKm()), String.format(Locale.US, "%.1f", s.after.perKm())), 12, SUBTLE, "sans-serif", 2);
             Button b = button(c, F("Use %s", n(s.to)), false, 8);
-            b.setOnClickListener(v -> { sp.edit().putString(s.key, n(s.to)).apply(); Toast.makeText(this, L("Saved"), Toast.LENGTH_SHORT).show(); money(); });
+            b.setOnClickListener(v -> { sp.edit().putString(s.key, n(s.to)).apply(); Toast.makeText(this, L("Saved"), Toast.LENGTH_SHORT).show(); insightsPage(); });
         }
     }
 
@@ -2262,41 +2259,6 @@ public class MainActivity extends Activity {
         I18n.a("Most likely", "सबसे संभावित", "ఎక్కువగా అవకాశం");
     }
 
-    // ---------- insights: simple averages over the stored rides (an estimate, not a model) ----------
-    void insights(LinearLayout root) {
-        section(root, "Insights", null, null);
-        LinearLayout c = card(root, 12);
-        Map<Long, Double> perDay = new java.util.TreeMap<>();
-        double[] hourFare = new double[24];
-        Calendar cal = Calendar.getInstance();
-        long today = midnight();
-        for (Ride x : parseRides(sp)) {
-            cal.setTimeInMillis(x.t);
-            cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0);
-            long d = cal.getTimeInMillis();
-            perDay.put(d, (perDay.containsKey(d) ? perDay.get(d) : 0) + x.fare);
-            cal.setTimeInMillis(x.t);
-            hourFare[cal.get(Calendar.HOUR_OF_DAY)] += x.fare;
-        }
-        label(c, "Best pickup areas", 14, TEXT, "sans-serif-medium", 0);
-        zoneRows(c, false);
-        label(c, "Busy around this hour", 14, TEXT, "sans-serif-medium", 14);
-        zoneRows(c, true);
-        label(c, "Tap an area to open it in Maps. Areas come from the pickups of rides you accepted.", 12, SUBTLE, "sans-serif", 8);
-        divider(c, 12);
-        if (perDay.size() < 3) { label(c, "Not enough rides yet. Insights appear after 3 days of rides.", 13, SUBTLE, "sans-serif", 0); return; }
-        Integer[] hs = new Integer[24];
-        for (int i = 0; i < 24; i++) hs[i] = i;
-        Arrays.sort(hs, (a, b) -> Double.compare(hourFare[b], hourFare[a]));
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < 3 && hourFare[hs[i]] > 0; i++) {
-            int h = hs[i];
-            sb.append(i > 0 ? "  ·  " : "").append(h % 12 == 0 ? 12 : h % 12).append(h < 12 ? " AM" : " PM");
-        }
-        label(c, L("Best hours") + ": " + sb, 14, TEXT, "sans-serif", 6);
-        label(c, "Estimate from your past rides.", 12, SUBTLE, "sans-serif", 6);
-    }
-
     static boolean unlocked = false;
     static final Safety.Lock pinLock = new Safety.Lock();   // five wrong tries, then 30 seconds of waiting
     AlertDialog pinDlg;
@@ -2334,450 +2296,672 @@ public class MainActivity extends Activity {
         Toast.makeText(this, L("Base saved"), Toast.LENGTH_SHORT).show();
     }
 
-    void settingsMenu(boolean adv) {
-        LinearLayout root = newPage();
-        final int[] order = adv ? ADV_ORDER : ORDER;
-        if (adv) {
-            LinearLayout head = row();
-            FrameLayout backBtn = badge(R.drawable.ic_chevron_right, SURFACE, TEXT, 40, LINE);
-            backBtn.setRotation(180);
-            backBtn.setContentDescription(L("Back"));
-            backBtn.setOnClickListener(v -> { settingsPage = -1; settings(); });
-            head.addView(backBtn);
-            TextView ttl = tv("Advanced", 20, TEXT, "sans-serif-medium");
-            ttl.setPadding(dp(12), 0, 0, 0);
-            head.addView(ttl, weight());
-            root.addView(head);
-            label(root, "Optional settings. The defaults work well for most drivers.", 14, SUBTLE, "sans-serif", 12);
-        } else {
-            label(root, "Settings", 24, TEXT, "sans-serif-medium", 0);
-            label(root, "Choose which rides are accepted.", 14, SUBTLE, "sans-serif", 4);
-        }
-        LinearLayout c = card(root, 12);
-        c.setPadding(dp(16), dp(4), dp(16), dp(4));
-        for (int o = 0; o < order.length; o++) {
-            final int i = order[o], idx = i;
-            if (o > 0) divider(c, 0);
-            LinearLayout r = row();
-            r.setPadding(0, dp(10), 0, dp(10));
-            r.addView(badge(SECTION_ICONS[i], ACCENT_SOFT, ACCENT_FG, 38, 0));
-            LinearLayout t = col();
-            t.setPadding(dp(12), 0, dp(8), 0);
-            label(t, SECTIONS[i], 15, TEXT, "sans-serif-medium", 0);
-            label(t, sectionSummary(i), 12, SUBTLE, "sans-serif", 0);
-            r.addView(t, weight());
-            ImageView chev = new ImageView(this);
-            chev.setImageResource(R.drawable.ic_chevron_right);
-            chev.setColorFilter(SUBTLE);
-            r.addView(chev, new LinearLayout.LayoutParams(dp(24), dp(24)));
-            r.setOnClickListener(v -> { settingsPage = idx; settings(); });
-            c.addView(r, new LinearLayout.LayoutParams(-1, -2));
-        }
+    // =====================================================================
+    // Rules tab: presets, plain-language limits and folded groups. Everything saves as it is changed (no Save button).
+    // =====================================================================
+    static final int NUM = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
+    final List<Runnable> savers = new ArrayList<>();          // each writes its field when the driver changed it
+    final java.util.Set<String> openGroups = new java.util.HashSet<>();
+    int pageTok = 0;                                           // bumped for every new page, so background work can tell it is stale
+    String presetMsg = null;                                   // the preset just applied (shows the Undo row)
+    LinearLayout presetHolder;
+    Map<String, Map<String, String>> presetCache;
+
+    /** Saves every field the driver has typed in but not left yet. Untouched fields write nothing. */
+    void flush() { for (Runnable r : new ArrayList<>(savers)) { try { r.run(); } catch (Exception e) { Diag.err("ui:save-field", e); } } }
+
+    static double parseS(String s) { try { return Double.parseDouble(s.trim()); } catch (Exception e) { return 0; } }
+
+    /** Saves when the field loses focus or the keyboard's Done is tapped; returns the saver so steppers can call it too. */
+    Runnable watch(final EditText e, String val, final java.util.function.Consumer<String> save) {
+        final String[] last = {val};
+        final Runnable sv = () -> { String t = e.getText().toString(); if (!t.equals(last[0])) { last[0] = t; save.accept(t); } };
+        e.setOnFocusChangeListener((v, f) -> { if (!f) sv.run(); });
+        e.setOnEditorActionListener((v, a, ev) -> { sv.run(); return false; });
+        savers.add(sv);
+        return sv;
     }
 
-    void settingsSection(int i) {
+    EditText saved(LinearLayout p, String name, String help, String val, int type, int top, java.util.function.Consumer<String> save) {
+        EditText e = field(p, name, help, val, type, top);
+        watch(e, val, save);
+        return e;
+    }
+
+    EditText saved(LinearLayout p, String name, String help, String val, int top, java.util.function.Consumer<String> save) { return saved(p, name, help, val, NUM, top, save); }
+
+    java.util.function.Consumer<String> put(final String key) { return t -> { sp.edit().putString(key, t).apply(); rulesChanged(); }; }
+    java.util.function.Consumer<String> putKm(final String key) { return t -> { sp.edit().putString(key, n4(fromUi(sp, parseS(t)))).apply(); rulesChanged(); }; }
+    String kmText(String key) { return n2(toUi(sp, pref(sp, key, 0))); }
+
+    /** A switch that saves the moment it is tapped. */
+    CheckBox sw(LinearLayout p, String text, String key, boolean def, Runnable after) {
+        CheckBox c = check(text, sp.getBoolean(key, def));
+        c.setOnCheckedChangeListener((b, on) -> { sp.edit().putBoolean(key, on).apply(); rulesChanged(); if (after != null) after.run(); });
+        p.addView(c, new LinearLayout.LayoutParams(-1, -2));
+        return c;
+    }
+
+    void rulesChanged() { if (presetHolder != null) refreshPreset(); }
+
+    String readAsset(String name) {
+        try (java.io.InputStream in = getAssets().open(name)) {
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[2048];
+            for (int n; (n = in.read(buf)) > 0; ) bo.write(buf, 0, n);
+            return bo.toString("UTF-8");
+        } catch (Exception e) { Diag.err("ui:asset-" + name, e); return ""; }
+    }
+
+    /** The presets from assets/presets.txt, without the unnamed top section. */
+    Map<String, Map<String, String>> presets() {
+        if (presetCache == null) {
+            presetCache = new LinkedHashMap<>(Defaults.parse(readAsset("presets.txt")));
+            presetCache.remove("");
+        }
+        return presetCache;
+    }
+
+    /** The current value of every setting any preset touches (settings never set are left out). */
+    Map<String, String> presetCurrent(Map<String, Map<String, String>> ps) {
+        Map<String, String> cur = new LinkedHashMap<>();
+        Map<String, ?> all = sp.getAll();
+        for (Map<String, String> p : ps.values()) for (String k : p.keySet()) if (all.get(k) != null) cur.put(k, String.valueOf(all.get(k)));
+        return cur;
+    }
+
+    void putAny(SharedPreferences.Editor ed, String k, String v) {
+        if (PrefsGuard.BOOLEANS.contains(k)) ed.putBoolean(k, Boolean.parseBoolean(v)); else ed.putString(k, v);
+    }
+
+    void refreshPreset() {
+        presetHolder.removeAllViews();
+        final Map<String, Map<String, String>> ps = presets();
+        final List<String> names = new ArrayList<>(ps.keySet());
+        if (names.isEmpty()) return;
+        int sel = names.indexOf(Presets.detect(presetCurrent(ps), ps));
+        segmented(presetHolder, names.toArray(new String[0]), sel, 0, i -> applyPreset(names.get(i)));
+        if (sel < 0) label(presetHolder, "Custom", 13, SUBTLE, "sans-serif-medium", 6);
+    }
+
+    void applyPreset(String name) {
+        flush();
+        Map<String, Map<String, String>> ps = presets();
+        Presets.Result r = Presets.apply(presetCurrent(ps), ps.get(name));
+        SharedPreferences.Editor ed = sp.edit();
+        for (Map.Entry<String, String> e : r.values.entrySet()) {
+            String v = e.getValue();
+            if (e.getKey().equals("delay")) v = String.valueOf(Guards.delayMs(parseS(v), pref(sp, "delay_min", 500), pref(sp, "delay_max", 5000)));
+            putAny(ed, e.getKey(), v);
+        }
+        ed.putString("preset_undo", Presets.toText(r)).apply();
+        presetMsg = name;
+        rules();
+    }
+
+    void undoPreset() {
+        SharedPreferences.Editor ed = sp.edit();
+        for (Map.Entry<String, String> e : Presets.fromText(sp.getString("preset_undo", "")).entrySet()) {
+            if (e.getValue() == null) ed.remove(e.getKey()); else putAny(ed, e.getKey(), e.getValue());
+        }
+        ed.remove("preset_undo").apply();
+        presetMsg = null;
+        rules();
+    }
+
+    boolean timeRulesSet() {
+        for (Map.Entry<String, ?> e : sp.getAll().entrySet())
+            if (e.getKey().startsWith("tp_") && e.getValue() instanceof String && !((String) e.getValue()).trim().isEmpty()) return true;
+        return false;
+    }
+
+    void clearTimeRules() {
+        SharedPreferences.Editor ed = sp.edit();
+        for (String k : new ArrayList<>(sp.getAll().keySet())) if (k.startsWith("tp_")) ed.remove(k);
+        ed.apply();
+        rules();
+    }
+
+    Button stepButton(String s) {
+        Button b = new Button(this);
+        b.setText(s); b.setAllCaps(false); b.setTextSize(22 * scale()); b.setPadding(0, 0, 0, 0);
+        b.setTextColor(ACCENT_FG); b.setStateListAnimator(null); b.setElevation(0);
+        b.setBackground(shape(SURFACE, R_CONTROL, INPUT_LINE));
+        b.setMinWidth(dp(48)); b.setMinimumWidth(dp(48)); b.setMinHeight(dp(48)); b.setMinimumHeight(dp(48));
+        return b;
+    }
+
+    /** One plain rule: a sentence with the current number in it, and a number box with big minus and plus buttons. */
+    EditText ruleNumber(LinearLayout root, String tpl, String help, String val, final double step, final java.util.function.DoubleUnaryOperator clamp,
+                        java.util.function.Consumer<String> save) {
+        LinearLayout c = card(root, 12);
+        final TextView title = label(c, "", 15, TEXT, "sans-serif-medium", 0);
+        LinearLayout r = row();
+        final EditText e = input(NUM, val);
+        e.setGravity(Gravity.CENTER);
+        Button minus = stepButton("\u2212"), plus = stepButton("+");
+        minus.setContentDescription(L("Less")); plus.setContentDescription(L("More"));
+        int h = Math.round(48 * scale() * taps());
+        r.addView(minus, new LinearLayout.LayoutParams(dp(52), dp(h)));
+        LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(0, dp(h), 1);
+        el.leftMargin = dp(8); el.rightMargin = dp(8);
+        r.addView(e, el);
+        r.addView(plus, new LinearLayout.LayoutParams(dp(52), dp(h)));
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
+        rl.topMargin = dp(10);
+        c.addView(r, rl);
+        if (help != null) label(c, help, 12, SUBTLE, "sans-serif", 6);
+        final Runnable upd = () -> { String t = e.getText().toString().trim(); title.setText(F(tpl, t.isEmpty() ? "0" : t)); };
+        upd.run();
+        e.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c2) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c2) { upd.run(); }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
+        final Runnable sv = watch(e, val, save);
+        minus.setOnClickListener(v -> { e.setText(n2(clamp.applyAsDouble(Math.max(0, parseS(e.getText().toString()) - step)))); sv.run(); });
+        plus.setOnClickListener(v -> { e.setText(n2(clamp.applyAsDouble(parseS(e.getText().toString()) + step))); sv.run(); });
+        return e;
+    }
+
+    /** A folded group: a 56dp heading that opens and closes it; it stays open while the page is redrawn. */
+    LinearLayout group(LinearLayout root, final String title, String sub) {
+        LinearLayout c = card(root, 12);
+        c.setPadding(dp(14), 0, dp(14), 0);
+        LinearLayout head = row();
+        head.setMinimumHeight(dp(56));
+        LinearLayout t = col();
+        label(t, title, 15, TEXT, "sans-serif-medium", 0);
+        if (sub != null) label(t, sub, 12, SUBTLE, "sans-serif", 0);
+        head.addView(t, weight());
+        final ImageView chev = new ImageView(this);
+        chev.setImageResource(R.drawable.ic_chevron_right);
+        chev.setColorFilter(SUBTLE);
+        chev.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        head.addView(chev, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        final LinearLayout body = col();
+        body.setPadding(0, 0, 0, dp(14));
+        final boolean open = openGroups.contains(title);
+        body.setVisibility(open ? View.VISIBLE : View.GONE);
+        chev.setRotation(open ? -90 : 90);
+        head.setContentDescription(L(title) + ", " + L(open ? "open" : "closed"));
+        head.setOnClickListener(v -> {
+            boolean now = body.getVisibility() != View.VISIBLE;
+            body.setVisibility(now ? View.VISIBLE : View.GONE);
+            chev.setRotation(now ? -90 : 90);
+            head.setContentDescription(L(title) + ", " + L(now ? "open" : "closed"));
+            if (now) openGroups.add(title); else openGroups.remove(title);
+        });
+        c.addView(head);
+        c.addView(body);
+        return body;
+    }
+
+    void rules() {
+        LinearLayout root = newPage();
+        label(root, "Rules", 24, TEXT, "sans-serif-medium", 0);
+        label(root, "Choose how careful auto-accept is. Changes save by themselves.", 14, SUBTLE, "sans-serif", 4);
+        presetHolder = col();
+        LinearLayout.LayoutParams phl = new LinearLayout.LayoutParams(-1, -2);
+        phl.topMargin = dp(12);
+        root.addView(presetHolder, phl);
+        refreshPreset();
+
+        if (presetMsg != null) { // what the preset changed, with a way back
+            LinearLayout u = card(root, 12);
+            u.setBackground(shape(ACCENT_SOFT, R_CARD, ACCENT));
+            label(u, F("%s rules applied", L(presetMsg)), 15, TEXT, "sans-serif-medium", 0);
+            button(u, "Undo", false, 8).setOnClickListener(v -> undoPreset());
+            if (timeRulesSet()) {
+                label(u, "Your time-of-day rules still override these numbers at those hours.", 13, SUBTLE, "sans-serif", 10);
+                button(u, "Clear time-of-day rules", false, 8).setOnClickListener(v -> clearTimeRules());
+            }
+        }
+
+        ruleNumber(root, "Skip rides paying less than \u20B9%s", "0 means no limit.", sp.getString("fare", "0"), 5, x -> x, put("fare"));
+        final double dstep = meters(sp) ? 100 : 0.5;
+        ruleNumber(root, meters(sp) ? "Skip pickups farther than %s m" : "Skip pickups farther than %s km", "0 means no limit.", kmText("dist"), dstep, x -> x, putKm("dist"));
+        ruleNumber(root, "Skip rides paying less than \u20B9%s per km", "0 means no limit.", sp.getString("perkm", "0"), 0.5, x -> x, put("perkm"));
+        final double dmin = pref(sp, "delay_min", 500), dmax = pref(sp, "delay_max", 5000);
+        final EditText[] dl = new EditText[1];
+        dl[0] = ruleNumber(root, "Wait %s seconds before accepting", F("Between %s and %s seconds.", n(dmin / 1000), n(dmax / 1000)),
+            n(AcceptService.delayMs(sp) / 1000.0), 0.5, x -> Guards.delayMs(x * 1000, dmin, dmax) / 1000.0, t -> {
+                long ms = Guards.delayMs(parseS(t) * 1000, dmin, dmax);
+                sp.edit().putString("delay", String.valueOf(ms)).apply();
+                dl[0].setText(n(ms / 1000.0));
+                rulesChanged();
+            });
+        ruleNumber(root, "Pause when battery is below %s%%", "0 turns it off. A charging phone is never paused.", sp.getString("min_battery", "20"), 5, x -> Math.min(100, x), put("min_battery"));
+        ruleNumber(root, "After accepting, hold new rides for %s minutes", "Treats the last accepted ride as a trip in progress. 0 turns it off.", sp.getString("trip_hold", "10"), 1, x -> x, put("trip_hold"));
+        LinearLayout nn = card(root, 12);
+        sw(nn, "Pause with no internet", "need_network", true, null);
+
+        // ---- more limits
+        LinearLayout g = group(root, "More limits", "Drops, fare range, trip length, profit, daily limits");
+        label(g, "Distance unit", 14, TEXT, "sans-serif-medium", 0);
+        segmented(g, new String[]{"Kilometers", "Meters"}, meters(sp) ? 1 : 0, 8, k -> {
+            flush(); // keep what was typed, in the unit shown until now
+            sp.edit().putString("dist_unit", k == 1 ? "m" : "km").apply();
+            rules();
+        });
+        saved(g, F("Maximum drop distance (%s)", unitName(sp)), "Rides that go farther than this are skipped. Use 0 for no limit.", kmText("dropmax"), 16, putKm("dropmax"));
+        saved(g, "Reject fares from (₹)", "Rides with a fare inside this range are skipped. Needs both values; use 0 for no range.", sp.getString("rejlo", "0"), 16, put("rejlo"));
+        saved(g, "Reject fares up to (₹)", "Upper end of the reject range, for example 60 to 80.", sp.getString("rejhi", "0"), 16, put("rejhi"));
+        saved(g, "Maximum fare (₹)", "Rides above this fare are skipped. Use 0 for no limit.", sp.getString("maxfare", "0"), 16, put("maxfare"));
+        saved(g, F("Minimum trip distance, pickup + drop (%s)", unitName(sp)), "Skips short rides. Use 0 for no limit.", kmText("mintrip"), 16, putKm("mintrip"));
+        saved(g, F("Maximum trip distance, pickup + drop (%s)", unitName(sp)), "Skips long rides. Use 0 for no limit.", kmText("maxtrip"), 16, putKm("maxtrip"));
+        saved(g, "Maximum ride time (minutes)", "Skips rides the app says take longer. Use 0 for no limit.", sp.getString("maxmins", "0"), 16, put("maxmins"));
+        saved(g, "Minimum profit per ride (₹)", "Fare minus fuel. Uses your petrol price and mileage. Use 0 for no limit.", sp.getString("minprofit", "0"), 16, put("minprofit"));
+        saved(g, "Minimum profit per km (₹)", "Fare minus fuel, per km of pickup + drop. Use 0 for no limit.", sp.getString("minnetkm", "0"), 16, put("minnetkm"));
+        saved(g, "Minimum profit per hour (₹)", "Fare minus fuel, over the ride time. Use 0 for no limit.", sp.getString("minhr", "0"), 16, put("minhr"));
+        saved(g, "Daily ride limit", "Stops accepting after this many rides today. Use 0 for no limit.", sp.getString("dayrides", "0"), 16, put("dayrides"));
+        saved(g, F("Daily distance limit (%s)", unitName(sp)), "Stops accepting after this much pickup + drop today. Use 0 for no limit.", kmText("daykm"), 16, putKm("daykm"));
+        saved(g, "Minimum ride score (0-100)", "Score compares profit per km with your target; the target itself scores 50. Use 0 for no limit.", sp.getString("minscore", "0"), 16, put("minscore"));
+        CheckBox orBox = sw(g, "Accept if the minimum fare OR the minimum earnings per km is met", "or_mode", false, null);
+        ((LinearLayout.LayoutParams) orBox.getLayoutParams()).topMargin = dp(12);
+        label(g, "With the OR switch off, both the fare and the per-km minimums must be met. All other filters always apply.", 13, SUBTLE, "sans-serif", 0);
+        sw(g, "Pause auto-accept when the daily goal is reached", "goal_stop", false, null);
+
+        // ---- time of day
+        g = group(root, "Time of day", "Different numbers for peak hours, night and weekends");
+        label(g, "Leave a box empty to use the normal filter. Distances are in " + unitName(sp) + ".", 13, SUBTLE, "sans-serif", 0);
+        final String[] tk = {"fare", "dist", "perkm"};
+        final String[] tn = {"Minimum fare (₹)", "Maximum pickup distance", "Minimum earnings per km (₹)"};
+        for (int sI = 0; sI < 3; sI++) {
+            label(g, SLOT_NAMES[sI], 14, TEXT, "sans-serif-medium", 16);
+            for (int kI = 0; kI < 3; kI++) {
+                final String key = "tp_" + SLOTS[sI] + "_" + tk[kI];
+                final boolean km = kI == 1;
+                String raw = sp.getString(key, "");
+                if (km && !raw.isEmpty()) raw = n2(toUi(sp, parseS(raw)));
+                saved(g, tn[kI], "", raw, 8, t -> { sp.edit().putString(key, km && !t.trim().isEmpty() ? n4(fromUi(sp, parseS(t))) : t.trim()).apply(); });
+            }
+        }
+
+        // ---- shift and breaks
+        g = group(root, "Shift and breaks", "Working hours, break reminders, pause after each accept");
+        saved(g, "Shift starts at (hour, 0-23)", "Auto-accept only runs between the start and end hours. Leave both empty for all day.", sp.getString("shift_from", ""), 0, t -> sp.edit().putString("shift_from", t.trim()).apply());
+        saved(g, "Shift ends at (hour, 0-23)", "", sp.getString("shift_to", ""), 8, t -> sp.edit().putString("shift_to", t.trim()).apply());
+        saved(g, "Daily working hours limit", "Stops accepting this many hours after your first ride today. Use 0 for no limit.", sp.getString("maxhrs", "0"), 16, put("maxhrs"));
+        saved(g, "Pause after each accept (seconds)", "Prevents accepting two rides at once. Default 4.", sp.getString("cool", "4"), 16, put("cool"));
+        saved(g, "Remind me to take a break every (hours)", "Reminds you after this many hours of work without a break. Use 0 for none.", sp.getString("brk_every", "0"), 16, put("brk_every"));
+        button(g, sp.getBoolean("break_on", false) ? "End break" : "Start break", false, 8).setOnClickListener(v -> { flush(); toggleBreak(); openGroups.add("Shift and breaks"); rules(); });
+        label(g, L("Break time today") + ": " + breakMinutesToday() + " " + L("min") + (sp.getBoolean("break_on", false) ? "  ·  " + L("auto-accept is paused") : ""), 13, SUBTLE, "sans-serif", 6);
+
+        // ---- places
+        g = group(root, "Places", "Go To, Stay In, areas to avoid");
+        CheckBox goOn = sw(g, "Go To: prefer rides heading to my areas", "goto_on", false, null);
+        saved(g, "Go To areas", "Comma-separated place names that appear in drop addresses, for example Kukatpally, KPHB.", sp.getString("goto_areas", ""), InputType.TYPE_CLASS_TEXT, 4, put("goto_areas"));
+        button(g, "Pick on the map", false, 4).setOnClickListener(v -> { flush(); startActivity(new Intent(this, AvoidMapActivity.class).putExtra("mode", "goto_areas")); });
+        sw(g, "Only accept rides that match Go To", "goto_strict", false, null);
+        divider(g, 12);
+        CheckBox stayOn = sw(g, "Stay In: prefer rides inside my area", "stay_on", false, null);
+        ((LinearLayout.LayoutParams) stayOn.getLayoutParams()).topMargin = dp(12);
+        saved(g, "Stay In areas", "Place names. Both the pickup and the drop must be inside.", sp.getString("stay_areas", ""), InputType.TYPE_CLASS_TEXT, 4, put("stay_areas"));
+        button(g, "Pick on the map", false, 4).setOnClickListener(v -> { flush(); startActivity(new Intent(this, AvoidMapActivity.class).putExtra("mode", "stay_areas")); });
+        sw(g, "Only accept rides inside Stay In", "stay_strict", false, null);
+        divider(g, 16);
+        label(g, "Areas to avoid", 16, TEXT, "sans-serif-medium", 14);
+        label(g, "Rides picked up in these areas, or dropping in them, are not auto-accepted. Pick them on a map.", 13, SUBTLE, "sans-serif", 4);
+        sw(g, "Avoid pickups in these areas", "avoid_pick", true, null);
+        sw(g, "Avoid drops in these areas", "avoid_drop", true, null);
+        List<Avoid.Zone> avZones = Avoid.parse(sp.getString("avoid", ""));
+        for (int zi = 0; zi < avZones.size(); zi++) {
+            final int idx = zi;
+            Avoid.Zone z = avZones.get(zi);
+            LinearLayout zr = row();
+            zr.setMinimumHeight(dp(48));
+            zr.addView(tv(z.name + "  \u00b7  " + (z.radius >= 1000 ? n2(z.radius / 1000) + " km" : Math.round(z.radius) + " m"), 14, TEXT, "sans-serif-medium"), weight());
+            TextView rm = tv("Remove", 14, ACCENT_FG, "sans-serif-medium");
+            rm.setGravity(Gravity.CENTER_VERTICAL);
+            rm.setMinHeight(dp(48));
+            rm.setPadding(dp(8), 0, 0, 0);
+            rm.setOnClickListener(v -> { flush(); sp.edit().putString("avoid", Avoid.remove(sp.getString("avoid", ""), idx)).apply(); rules(); });
+            zr.addView(rm);
+            g.addView(zr, new LinearLayout.LayoutParams(-1, -2));
+        }
+        button(g, avZones.isEmpty() ? "Choose areas on the map" : "Add or change areas on the map", false, 8).setOnClickListener(v -> { flush(); startActivity(new Intent(this, AvoidMapActivity.class)); });
+        label(g, "Then prefer", 14, TEXT, "sans-serif-medium", 14);
+        segmented(g, new String[]{"Nearest", "Best ₹/km", "Top fare", "Most kept"}, Math.max(0, Math.min(3, PrefsGuard.getInt(sp, "sort", 0))), 6, k -> sp.edit().putInt("sort", k).apply());
+        label(g, "Priority: Go To first, then Stay In, then your choice below.", 13, SUBTLE, "sans-serif", 8);
+
+        // ---- worth-it targets
+        g = group(root, "Worth-it targets", "What earnings per km counts as Worth it");
+        String t0 = sp.getString("target", "8");
+        saved(g, "Bike / scooty target (₹ per km)", "Rides at or above this are marked Worth it.", sp.getString("target_Bike", t0), 0, put("target_Bike"));
+        saved(g, "Auto target (₹ per km)", "Rides at or above this are marked Worth it.", sp.getString("target_Auto", t0), 16, put("target_Auto"));
+        saved(g, "Car target (₹ per km)", "Rides at or above this are marked Worth it.", sp.getString("target_Car", t0), 16, put("target_Car"));
+
+        // ---- chip and alerts
+        g = group(root, "Chip and alerts", "Earnings chip, its style, sounds and vibration");
+        LinearLayout r2 = row();
+        r2.setMinimumHeight(dp(56));
+        r2.addView(badge(R.drawable.ic_trending_up, ACCENT_SOFT, ACCENT_FG, 40, 0));
+        LinearLayout t2 = col();
+        t2.setPadding(dp(14), 0, dp(8), 0);
+        label(t2, "Earnings chip", 15, TEXT, "sans-serif-medium", 0);
+        label(t2, "Show fare, fuel cost and a worth-it rating on every ride request", 12, SUBTLE, "sans-serif", 2);
+        r2.addView(t2, weight());
+        Switch chipSw = toggle(sp.getBoolean("chip", true));
+        chipSw.setContentDescription(L("Earnings chip"));
+        chipSw.setOnCheckedChangeListener((v, c) -> sp.edit().putBoolean("chip", c).apply());
+        r2.addView(chipSw);
+        g.addView(r2);
+        chipStyle(g);
+        divider(g, 14);
+        CheckBox alertBox = sw(g, "Vibrate and beep for Worth it rides", "alert", true, null);
+        ((LinearLayout.LayoutParams) alertBox.getLayoutParams()).topMargin = dp(12);
+        sw(g, "Vibrate differently for Average and Low", "vib_verdict", false, null);
+        sw(g, "Flash the screen for each ride", "flash", false, null);
+        sw(g, "Decline rides rated Low", "reject", false, null);
+        label(g, "Taps Reject on Low rides. Off by default; a wrong match would lose you a ride.", 13, SUBTLE, "sans-serif", 0);
+    }
+
+    /** Chip style: every choice applies at once and the preview updates. */
+    void chipStyle(LinearLayout c) {
+        label(c, "Chip style", 14, TEXT, "sans-serif-medium", 16);
+        final LinearLayout pv = col();
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(pv);
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(-1, -2);
+        hl.topMargin = dp(8);
+        c.addView(hs, hl);
+        final Bitmap lb = logoBitmap();
+        final Runnable[] refresh = new Runnable[1];
+        refresh[0] = () -> {
+            pv.removeAllViews();
+            for (int v = 2; v >= 0; v--) {
+                ChipView cv = new ChipView(this, lb);
+                cv.bind(sampleCard(v), sp);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                lp.topMargin = dp(v == 2 ? 0 : 8);
+                pv.addView(cv, lp);
+            }
+        };
+        refresh[0].run();
+        label(c, "Size", 14, TEXT, "sans-serif-medium", 14);
+        segmented(c, new String[]{"Small", "Medium", "Large", "Extra large"}, Math.max(0, Math.min(3, PrefsGuard.getInt(sp, "chip_size", 1))), 6, k -> { sp.edit().putInt("chip_size", k).apply(); refresh[0].run(); });
+        label(c, "Style", 14, TEXT, "sans-serif-medium", 12);
+        segmented(c, ChipView.STYLES, Math.max(0, Math.min(3, PrefsGuard.getInt(sp, "chip_style", 1))), 6, k -> { sp.edit().putInt("chip_style", k).apply(); refresh[0].run(); });
+        label(c, "See-through", 14, TEXT, "sans-serif-medium", 12);
+        segmented(c, new String[]{"Solid", "Soft", "Faint"}, Math.max(0, Math.min(2, PrefsGuard.getInt(sp, "chip_alpha", 0))), 6, k -> { sp.edit().putInt("chip_alpha", k).apply(); refresh[0].run(); });
+        label(c, "Position", 14, TEXT, "sans-serif-medium", 12);
+        segmented(c, new String[]{"Automatic", "Beside the distance"}, Math.max(0, Math.min(1, PrefsGuard.getInt(sp, "chip_pos", 0))), 6, k -> sp.edit().putInt("chip_pos", k).apply());
+        label(c, "You can also tap a chip on a ride card to move it between these positions.", 13, SUBTLE, "sans-serif", 6);
+        CheckBox logoBox = sw(c, "Show the logo", "chip_logo", true, refresh[0]);
+        ((LinearLayout.LayoutParams) logoBox.getLayoutParams()).topMargin = dp(10);
+        sw(c, "Show why a ride isn't auto-accepted", "chip_why", true, refresh[0]);
+        button(c, "Preview on a sample screen", false, 8).setOnClickListener(v -> sampleRide());
+    }
+
+    void sampleRide() {
+        if (AcceptService.instance == null) Toast.makeText(this, L("Turn on the service first"), Toast.LENGTH_LONG).show();
+        else startActivity(new Intent(this, SampleActivity.class)); // a test screen with several cards
+    }
+
+    // =====================================================================
+    // Settings: one scrolling page opened from the gear on Home. Everything saves as it is changed.
+    // =====================================================================
+    boolean inSettings = false;
+
+    void openSettings() { flush(); inSettings = true; bottom.setVisibility(View.VISIBLE); runBar.setVisibility(View.VISIBLE); paintNav(-1); paintRun(); settings(); }
+
+    void quickGuide() {
+        LinearLayout box = col();
+        box.setPadding(dp(20), dp(16), dp(20), dp(4));
+        label(box, "Quick guide", 18, TEXT, "sans-serif-medium", 0);
+        numbered(box, 1, L("Turn on Vamsify under Accessibility settings."), 10);
+        numbered(box, 2, L("Pick your driver apps and your filters in Settings."), 10);
+        numbered(box, 3, L("Tap Try a sample ride on Home to see the chips."), 10);
+        numbered(box, 4, L("Go online in your driver app and keep the screen on."), 10);
+        label(box, "What the chip colours mean", 14, TEXT, "sans-serif-medium", 14);
+        String[] legend = {"✓  " + L("Worth it") + ": " + L("pays at least your target per km."), "~  " + L("Average") + ": " + L("within 25% of your target."), "✕  " + L("Low") + ": " + L("pays well below your target.")};
+        int[] lcol = {OK, 0xFFE0A800, WARN};
+        for (int q = 0; q < 3; q++) label(box, legend[q], 14, lcol[q], "sans-serif-medium", 6).setTypeface(Typeface.DEFAULT_BOLD);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        AlertDialog dlg = new AlertDialog.Builder(this).setView(sv).setPositiveButton(L("Close"), null).create();
+        dlg.show();
+        dlg.getWindow().setBackgroundDrawable(shape(SURFACE, 16, LINE));
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ACCENT_FG);
+    }
+
+    /** Technical details for support: the same text the long-press on the Vamsify name used to show. */
+    void supportDialog() {
+        new AlertDialog.Builder(this).setMessage("connected: " + AcceptService.connected
+            + "\nevents: " + AcceptService.events + "\nlast app: " + AcceptService.lastPkg
+            + "\n\n" + redacted(sp))
+            .setPositiveButton(L("Share this screen"), (d, w) -> startActivity(Intent.createChooser(
+                new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, redacted(sp)), null))).show();
+    }
+
+    void settings() {
         LinearLayout root = newPage();
         LinearLayout head = row();
-        FrameLayout back = badge(R.drawable.ic_chevron_right, SURFACE, TEXT, 40, LINE);
-        back.setRotation(180);
-        back.setContentDescription(L("Back"));
-        back.setOnClickListener(v -> { settingsPage = parentOf(i); settings(); });
-        head.addView(back);
-        TextView title = tv(SECTIONS[i], 20, TEXT, "sans-serif-medium");
-        title.setPadding(dp(12), 0, 0, 0);
-        head.addView(title, weight());
+        FrameLayout backBtn = badge(R.drawable.ic_chevron_right, SURFACE, TEXT, 48, LINE);
+        backBtn.setRotation(180);
+        backBtn.setContentDescription(L("Back"));
+        backBtn.setOnClickListener(v -> show(0));
+        head.addView(backBtn);
+        TextView ttl = tv("Settings", 22, TEXT, "sans-serif-medium");
+        ttl.setPadding(dp(12), 0, 0, 0);
+        head.addView(ttl, weight());
+        FrameLayout help = badge(R.drawable.ic_help, SURFACE, TEXT, 48, LINE);
+        help.setContentDescription(L("Help & guide"));
+        help.setOnClickListener(v -> quickGuide());
+        head.addView(help);
         root.addView(head);
-        LinearLayout c = card(root, 12);
-        int num = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
-        final Runnable[] save = new Runnable[1];
-        final boolean[] redraw = {false};
 
-        switch (i) {
-            case 0: {
-                final EditText[] f = new EditText[4]; // fare, pickup limit, drop limit, earnings per km
-                label(c, "Distance unit", 14, TEXT, "sans-serif-medium", 0);
-                segmented(c, new String[]{"Kilometers", "Meters"}, meters(sp) ? 1 : 0, 8, k -> {
-                    saveBasic(f); // keep what was typed (in the unit shown until now), then redraw with values converted
-                    sp.edit().putString("dist_unit", k == 1 ? "m" : "km").apply();
-                    settingsSection(0);
-                });
-                f[0] = field(c, "Minimum fare (₹)", "Rides below this fare are skipped. Use 0 for no limit.", sp.getString("fare", "0"), num, 16);
-                f[1] = field(c, F("Maximum pickup distance (%s)", unitName(sp)), "Rides with a farther pickup are skipped. Use 0 for no limit.", n2(toUi(sp, pref(sp, "dist", 0))), num, 16);
-                f[2] = field(c, F("Maximum drop distance (%s)", unitName(sp)), "Rides that go farther than this are skipped. Use 0 for no limit.", n2(toUi(sp, pref(sp, "dropmax", 0))), num, 16);
-                f[3] = field(c, "Minimum earnings per km (₹)", "Skips rides that pay less per km. Use 0 for no limit.", sp.getString("perkm", "0"), num, 16);
-                label(c, "More filters are under Settings, Advanced.", 13, SUBTLE, "sans-serif", 12);
-                save[0] = () -> saveBasic(f);
-                break;
+        // ---- language and display
+        section(root, "Language and display", null, null);
+        LinearLayout c = card(root, 0);
+        label(c, "Language", 14, TEXT, "sans-serif-medium", 0);
+        final String lang0 = sp.getString("lang", "en");
+        Spinner langSpin = new Spinner(this);
+        langSpin.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, LANG_NAMES));
+        langSpin.setSelection(Math.max(0, Arrays.asList(LANGS).indexOf(lang0)));
+        langSpin.setMinimumHeight(dp(48));
+        langSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                if (LANGS[pos].equals(sp.getString("lang", "en"))) return;
+                sp.edit().putString("lang", LANGS[pos]).apply();
+                recreate();
             }
-            case 15: { // Advanced: fare and trip limits
-                EditText rlo = field(c, "Reject fares from (₹)", "Rides with a fare inside this range are skipped. Needs both values; use 0 for no range.", sp.getString("rejlo", "0"), num, 0);
-                EditText rhi = field(c, "Reject fares up to (₹)", "Upper end of the reject range, for example 60 to 80.", sp.getString("rejhi", "0"), num, 16);
-                EditText mxf = field(c, "Maximum fare (₹)", "Rides above this fare are skipped. Use 0 for no limit.", sp.getString("maxfare", "0"), num, 16);
-                EditText mnt = field(c, F("Minimum trip distance, pickup + drop (%s)", unitName(sp)), "Skips short rides. Use 0 for no limit.", n2(toUi(sp, pref(sp, "mintrip", 0))), num, 16);
-                EditText mxt = field(c, F("Maximum trip distance, pickup + drop (%s)", unitName(sp)), "Skips long rides. Use 0 for no limit.", n2(toUi(sp, pref(sp, "maxtrip", 0))), num, 16);
-                EditText mxm = field(c, "Maximum ride time (minutes)", "Skips rides the app says take longer. Use 0 for no limit.", sp.getString("maxmins", "0"), num, 16);
-                save[0] = () -> sp.edit().putString("rejlo", rlo.getText().toString()).putString("rejhi", rhi.getText().toString())
-                    .putString("maxfare", mxf.getText().toString()).putString("mintrip", n4(fromUi(sp, parse(mnt))))
-                    .putString("maxtrip", n4(fromUi(sp, parse(mxt)))).putString("maxmins", mxm.getText().toString()).apply();
-                break;
-            }
-            case 16: { // Advanced: profit and daily limits
-                EditText pr = field(c, "Minimum profit per ride (₹)", "Fare minus fuel. Uses your petrol price and mileage. Use 0 for no limit.", sp.getString("minprofit", "0"), num, 0);
-                EditText pk = field(c, "Minimum profit per km (₹)", "Fare minus fuel, per km of pickup + drop. Use 0 for no limit.", sp.getString("minnetkm", "0"), num, 16);
-                EditText ph = field(c, "Minimum profit per hour (₹)", "Fare minus fuel, over the ride time. Use 0 for no limit.", sp.getString("minhr", "0"), num, 16);
-                EditText dr = field(c, "Daily ride limit", "Stops accepting after this many rides today. Use 0 for no limit.", sp.getString("dayrides", "0"), num, 16);
-                EditText dk = field(c, F("Daily distance limit (%s)", unitName(sp)), "Stops accepting after this much pickup + drop today. Use 0 for no limit.", n2(toUi(sp, pref(sp, "daykm", 0))), num, 16);
-                save[0] = () -> sp.edit().putString("minprofit", pr.getText().toString()).putString("minnetkm", pk.getText().toString())
-                    .putString("minhr", ph.getText().toString()).putString("dayrides", dr.getText().toString())
-                    .putString("daykm", n4(fromUi(sp, parse(dk)))).apply();
-                break;
-            }
-            case 17: { // Advanced: on/off switches
-                CheckBox goStrict = check("Only accept rides that match Go To", sp.getBoolean("goto_strict", false));
-                CheckBox stayStrict = check("Only accept rides inside Stay In", sp.getBoolean("stay_strict", false));
-                CheckBox orMode = check("Accept if the minimum fare OR the minimum earnings per km is met", sp.getBoolean("or_mode", false));
-                CheckBox goalStop = check("Pause auto-accept when the daily goal is reached", sp.getBoolean("goal_stop", false));
-                CheckBox onehand = check("One-hand layout (main controls at the bottom)", sp.getBoolean("onehand", false));
-                CheckBox notif = check("Pause and resume notification", sp.getBoolean("notif", true));
-                CheckBox summary = check("Daily summary at 9 PM", sp.getBoolean("summary", true));
-                for (CheckBox x : new CheckBox[]{goStrict, stayStrict, orMode}) c.addView(x, new LinearLayout.LayoutParams(-1, -2));
-                label(c, "With the OR switch off, both the fare and the per-km minimums must be met. All other filters always apply.", 13, SUBTLE, "sans-serif", 0);
-                for (CheckBox x : new CheckBox[]{goalStop, onehand, notif, summary}) c.addView(x, new LinearLayout.LayoutParams(-1, -2));
-                save[0] = () -> {
-                    redraw[0] = onehand.isChecked() != sp.getBoolean("onehand", false);
-                    sp.edit().putBoolean("goto_strict", goStrict.isChecked()).putBoolean("stay_strict", stayStrict.isChecked())
-                        .putBoolean("or_mode", orMode.isChecked()).putBoolean("goal_stop", goalStop.isChecked())
-                        .putBoolean("onehand", onehand.isChecked()).putBoolean("notif", notif.isChecked())
-                        .putBoolean("summary", summary.isChecked()).apply();
-                    if (notif.isChecked() || summary.isChecked()) askNotificationPermission();
-                    scheduleSummary(this);
-                };
-                break;
-            }
-            case 1: {
-                CheckBox goOn = check("Go To: prefer rides heading to my areas", sp.getBoolean("goto_on", false));
-                c.addView(goOn);
-                EditText goAreas = field(c, "Go To areas", "Comma-separated place names that appear in drop addresses, for example Kukatpally, KPHB.", sp.getString("goto_areas", ""), InputType.TYPE_CLASS_TEXT, 4);
-                button(c, "Pick on the map", false, 4).setOnClickListener(v -> { save[0].run(); startActivity(new Intent(this, AvoidMapActivity.class).putExtra("mode", "goto_areas")); });
-                divider(c, 12);
-                CheckBox stayOn = check("Stay In: prefer rides inside my area", sp.getBoolean("stay_on", false));
-                LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
-                sl.topMargin = dp(12);
-                c.addView(stayOn, sl);
-                EditText stayAreas = field(c, "Stay In areas", "Place names. Both the pickup and the drop must be inside.", sp.getString("stay_areas", ""), InputType.TYPE_CLASS_TEXT, 4);
-                button(c, "Pick on the map", false, 4).setOnClickListener(v -> { save[0].run(); startActivity(new Intent(this, AvoidMapActivity.class).putExtra("mode", "stay_areas")); });
-                divider(c, 16);
-                label(c, "Areas to avoid", 16, TEXT, "sans-serif-medium", 14);
-                label(c, "Rides picked up in these areas, or dropping in them, are not auto-accepted. Pick them on a map.", 13, SUBTLE, "sans-serif", 4);
-                CheckBox avPick = check("Avoid pickups in these areas", sp.getBoolean("avoid_pick", true));
-                CheckBox avDrop = check("Avoid drops in these areas", sp.getBoolean("avoid_drop", true));
-                c.addView(avPick);
-                c.addView(avDrop);
-                List<Avoid.Zone> avZones = Avoid.parse(sp.getString("avoid", ""));
-                for (int zi = 0; zi < avZones.size(); zi++) {
-                    final int idx = zi;
-                    Avoid.Zone z = avZones.get(zi);
-                    LinearLayout zr = row();
-                    zr.setMinimumHeight(dp(48));
-                    zr.addView(tv(z.name + "  \u00b7  " + (z.radius >= 1000 ? n2(z.radius / 1000) + " km" : Math.round(z.radius) + " m"), 14, TEXT, "sans-serif-medium"), weight());
-                    TextView rm = tv("Remove", 14, ACCENT_FG, "sans-serif-medium");
-                    rm.setGravity(Gravity.CENTER_VERTICAL);
-                    rm.setMinHeight(dp(48));
-                    rm.setPadding(dp(8), 0, 0, 0);
-                    rm.setOnClickListener(v -> { sp.edit().putString("avoid", Avoid.remove(sp.getString("avoid", ""), idx)).apply(); settings(); });
-                    zr.addView(rm);
-                    c.addView(zr, new LinearLayout.LayoutParams(-1, -2));
-                }
-                button(c, avZones.isEmpty() ? "Choose areas on the map" : "Add or change areas on the map", false, 8).setOnClickListener(v -> {
-                    save[0].run(); // keep what was typed on this page before leaving it
-                    startActivity(new Intent(this, AvoidMapActivity.class));
-                });
-                label(c, "Then prefer", 14, TEXT, "sans-serif-medium", 14);
-                final int[] sortSel = {Math.max(0, Math.min(3, PrefsGuard.getInt(sp, "sort", 0)))};
-                segmented(c, new String[]{"Nearest", "Best ₹/km", "Top fare", "Most kept"}, sortSel[0], 6, k -> sortSel[0] = k);
-                label(c, "Priority: Go To first, then Stay In, then your choice below.", 13, SUBTLE, "sans-serif", 8);
-                save[0] = () -> sp.edit().putBoolean("goto_on", goOn.isChecked()).putString("goto_areas", goAreas.getText().toString())
-                    .putBoolean("stay_on", stayOn.isChecked()).putString("stay_areas", stayAreas.getText().toString())
-                    .putBoolean("avoid_pick", avPick.isChecked()).putBoolean("avoid_drop", avDrop.isChecked())
-                    .putInt("sort", sortSel[0]).apply();
-                break;
-            }
-            case 2: {
-                EditText delay = field(c, "Response delay (seconds)", "Wait this long before accepting.", n(pref(sp, "delay", 300) / 1000), num, 0);
-                EditText near = field(c, F("Instant-accept radius (%s)", unitName(sp)), "Rides with pickup this close are accepted with no delay. Use 0 to turn off.", n2(toUi(sp, pref(sp, "near", 0))), num, 16);
-                save[0] = () -> {
-                    double secs = 0.3;
-                    try { secs = Double.parseDouble(delay.getText().toString()); } catch (Exception ex) { /* keep default */ }
-                    sp.edit().putString("delay", String.valueOf((long) (secs * 1000))).putString("near", n4(fromUi(sp, parse(near)))).apply();
-                };
-                break;
-            }
-            case 3: {
-                String t0 = sp.getString("target", "8");
-                EditText tBike = field(c, "Bike / scooty target (₹ per km)", "Rides at or above this are marked Worth it.", sp.getString("target_Bike", t0), num, 0);
-                EditText tAuto = field(c, "Auto target (₹ per km)", "Rides at or above this are marked Worth it.", sp.getString("target_Auto", t0), num, 16);
-                EditText tCar = field(c, "Car target (₹ per km)", "Rides at or above this are marked Worth it.", sp.getString("target_Car", t0), num, 16);
-                save[0] = () -> sp.edit().putString("target_Bike", tBike.getText().toString()).putString("target_Auto", tAuto.getText().toString())
-                    .putString("target_Car", tCar.getText().toString()).apply();
-                break;
-            }
-            case 4: {
-                label(c, "My vehicle", 14, TEXT, "sans-serif-medium", 0);
-                final String veh = sp.getString("vehicle", "Bike");
-                final int vi = Math.max(0, Arrays.asList(TYPES).indexOf(veh));
-                segmented(c, VNAMES, vi, 8, k -> { save[0].run(); sp.edit().putString("vehicle", TYPES[k]).apply(); settingsSection(4); }); // each vehicle keeps its own mileage and target
-                label(c, "Used when the ride type isn't shown on the request.", 13, SUBTLE, "sans-serif", 4);
-                EditText petrol = field(c, "Fuel price (₹ per litre)", "Current fuel price in your city.", sp.getString("petrol", "105"), num, 16);
-                EditText mile = field(c, "Mileage of my vehicle (km per litre)", "Used to work out fuel cost per km.", sp.getString("mile_" + veh, n(DEF_MILEAGE[vi])), num, 16);
-                EditText tgt = field(c, "Target earnings per km (₹)", "Rides at or above this are marked Worth it.", sp.getString("target_" + veh, sp.getString("target", "8")), num, 16);
-                save[0] = () -> sp.edit().putString("petrol", petrol.getText().toString()).putString("mile_" + veh, mile.getText().toString())
-                    .putString("target_" + veh, tgt.getText().toString()).apply();
-                break;
-            }
-            case 5: { // Advanced: the other vehicles, and the running costs
-                EditText mBike = field(c, "Bike / scooty mileage (km per litre)", "Used to work out fuel cost per km.", sp.getString("mile_Bike", "45"), num, 0);
-                EditText mAuto = field(c, "Auto mileage (km per litre)", "Used to work out fuel cost per km.", sp.getString("mile_Auto", "25"), num, 16);
-                EditText mCar = field(c, "Car mileage (km per litre)", "Used to work out fuel cost per km.", sp.getString("mile_Car", "15"), num, 16);
-                EditText fixed = field(c, "Monthly fixed costs (₹)", "EMI, insurance, phone plan. Spread evenly across the days in Money.", sp.getString("fixed", "0"), num, 16);
-                EditText maint = field(c, "Running cost per km (₹)", "Maintenance, tyres, oil, wear. Added to fuel in every profit figure. Use 0 to ignore.", sp.getString("maint", "0"), num, 16);
-                save[0] = () -> sp.edit().putString("mile_Bike", mBike.getText().toString()).putString("mile_Auto", mAuto.getText().toString())
-                    .putString("mile_Car", mCar.getText().toString()).putString("fixed", fixed.getText().toString())
-                    .putString("maint", maint.getText().toString()).apply();
-                break;
-            }
-            case 6: {
-                EditText goal = field(c, "Daily earnings goal (₹)", "Shows progress on the home screen. Use 0 to hide.", sp.getString("goal", "0"), num, 0);
-                EditText hcap = field(c, "Daily hours limit (hours)", "Warns on Home when your working hours today reach this. It never stops a ride. Use 0 for no limit.", sp.getString("hours_cap", "4"), num, 16);
-                CheckBox alert = check("Vibrate and beep for Worth it rides", sp.getBoolean("alert", true));
-                CheckBox reject = check("Decline rides rated Low", sp.getBoolean("reject", false));
-                CheckBox flash = check("Flash the screen for each ride", sp.getBoolean("flash", false));
-                CheckBox vib = check("Vibrate differently for Average and Low", sp.getBoolean("vib_verdict", false));
-                LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
-                cl.topMargin = dp(12);
-                c.addView(alert, cl);
-                c.addView(vib, new LinearLayout.LayoutParams(-1, -2));
-                c.addView(flash, new LinearLayout.LayoutParams(-1, -2));
-                c.addView(reject, new LinearLayout.LayoutParams(-1, -2));
-                label(c, "Taps Reject on Low rides. Off by default; a wrong match would lose you a ride.", 13, SUBTLE, "sans-serif", 0);
-                save[0] = () -> sp.edit().putString("goal", goal.getText().toString()).putString("hours_cap", hcap.getText().toString()).putBoolean("alert", alert.isChecked())
-                    .putBoolean("reject", reject.isChecked()).putBoolean("flash", flash.isChecked()).putBoolean("vib_verdict", vib.isChecked()).apply();
-                break;
-            }
-            case 7: {
-                label(c, "Language", 14, TEXT, "sans-serif-medium", 0);
-                final String[] lang = {sp.getString("lang", "en")};
-                Spinner langSpin = new Spinner(this);
-                langSpin.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, LANG_NAMES));
-                langSpin.setSelection(Math.max(0, Arrays.asList(LANGS).indexOf(lang[0])));
-                langSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-                    @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { lang[0] = LANGS[pos]; }
-                    @Override public void onNothingSelected(AdapterView<?> p) { }
-                });
-                c.addView(langSpin);
-                CheckBox darkBox = check("Dark mode", sp.getBoolean("dark", false));
-                CheckBox bubble = check("Show the floating Vamsify bubble over driver apps", sp.getBoolean("bubble", true));
-                CheckBox trip = check("Show trip details after accepting", sp.getBoolean("trip", true));
-                LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
-                cl.topMargin = dp(12);
-                c.addView(darkBox, cl);
-                c.addView(bubble, new LinearLayout.LayoutParams(-1, -2));
-                c.addView(trip, new LinearLayout.LayoutParams(-1, -2));
-                save[0] = () -> {
-                    redraw[0] = darkBox.isChecked() != sp.getBoolean("dark", false) || !lang[0].equals(sp.getString("lang", "en"));
-                    sp.edit().putString("lang", lang[0]).putBoolean("dark", darkBox.isChecked())
-                        .putBoolean("bubble", bubble.isChecked()).putBoolean("trip", trip.isChecked()).apply();
-                };
-                break;
-            }
-            case 9: { // chip style: every choice applies at once and the preview above updates
-                final LinearLayout pv = col();
-                HorizontalScrollView hs = new HorizontalScrollView(this);
-                hs.setHorizontalScrollBarEnabled(false);
-                hs.addView(pv);
-                c.addView(hs);
-                final Bitmap lb = logoBitmap();
-                final Runnable[] refresh = new Runnable[1];
-                refresh[0] = () -> {
-                    pv.removeAllViews();
-                    for (int v = 2; v >= 0; v--) {
-                        ChipView cv = new ChipView(this, lb);
-                        cv.bind(sampleCard(v), sp);
-                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-                        lp.topMargin = dp(v == 2 ? 0 : 8);
-                        pv.addView(cv, lp);
-                    }
-                };
-                refresh[0].run();
-                label(c, "Size", 14, TEXT, "sans-serif-medium", 14);
-                segmented(c, new String[]{"Small", "Medium", "Large", "Extra large"}, Math.max(0, Math.min(3, PrefsGuard.getInt(sp, "chip_size", 1))), 6, k -> { sp.edit().putInt("chip_size", k).apply(); refresh[0].run(); });
-                label(c, "Style", 14, TEXT, "sans-serif-medium", 12);
-                segmented(c, ChipView.STYLES, Math.max(0, Math.min(3, PrefsGuard.getInt(sp, "chip_style", 1))), 6, k -> { sp.edit().putInt("chip_style", k).apply(); refresh[0].run(); });
-                label(c, "See-through", 14, TEXT, "sans-serif-medium", 12);
-                segmented(c, new String[]{"Solid", "Soft", "Faint"}, Math.max(0, Math.min(2, PrefsGuard.getInt(sp, "chip_alpha", 0))), 6, k -> { sp.edit().putInt("chip_alpha", k).apply(); refresh[0].run(); });
-                label(c, "Position", 14, TEXT, "sans-serif-medium", 12);
-                segmented(c, new String[]{"Automatic", "Beside the distance"}, Math.max(0, Math.min(1, PrefsGuard.getInt(sp, "chip_pos", 0))), 6, k -> sp.edit().putInt("chip_pos", k).apply());
-                label(c, "You can also tap a chip on a ride card to move it between these positions.", 13, SUBTLE, "sans-serif", 6);
-                CheckBox logoBox = check("Show the logo", sp.getBoolean("chip_logo", true));
-                logoBox.setOnCheckedChangeListener((b, on) -> { sp.edit().putBoolean("chip_logo", on).apply(); refresh[0].run(); });
-                LinearLayout.LayoutParams lcl = new LinearLayout.LayoutParams(-1, -2);
-                lcl.topMargin = dp(10);
-                c.addView(logoBox, lcl);
-                CheckBox whyBox = check("Show why a ride isn't auto-accepted", sp.getBoolean("chip_why", true));
-                whyBox.setOnCheckedChangeListener((b, on) -> { sp.edit().putBoolean("chip_why", on).apply(); refresh[0].run(); });
-                c.addView(whyBox, new LinearLayout.LayoutParams(-1, -2));
-                button(c, "Preview on a sample screen", false, 8).setOnClickListener(v -> {
-                    if (AcceptService.instance == null) Toast.makeText(this, L("Turn on the service first"), Toast.LENGTH_LONG).show();
-                    else startActivity(new Intent(this, SampleActivity.class));
-                });
-                save[0] = () -> { };
-                break;
-            }
-            case 10: { // accessibility
-                final int[] ts = {Math.max(0, Math.min(3, sp.contains("text_scale") ? PrefsGuard.getInt(sp, "text_scale", 0) : (sp.getBoolean("large", false) ? 1 : 0)))};
-                label(c, "Text size", 14, TEXT, "sans-serif-medium", 0);
-                segmented(c, new String[]{"Normal", "Large", "Larger", "Largest"}, ts[0], 6, k -> ts[0] = k);
-                CheckBox hc = check("High contrast text", sp.getBoolean("hc", false));
-                CheckBox cb = check("Colour-blind symbols on every rating", sp.getBoolean("cb_symbols", true));
-                CheckBox taps = check("Bigger buttons and tap areas", sp.getBoolean("big_taps", false));
-                CheckBox voice = check("Voice-first mode", sp.getBoolean("voice", false));
-                LinearLayout.LayoutParams cl2 = new LinearLayout.LayoutParams(-1, -2);
-                cl2.topMargin = dp(10);
-                c.addView(hc, cl2);
-                for (CheckBox x : new CheckBox[]{cb, taps, voice}) c.addView(x, new LinearLayout.LayoutParams(-1, -2));
-                label(c, "Voice-first mode speaks every ride, every accept and every on/off change, and closes the trip card on its own.", 13, SUBTLE, "sans-serif", 4);
-                label(c, "Spoken alerts", 14, TEXT, "sans-serif-medium", 14);
-                final int[] speak = {Math.max(0, Math.min(2, PrefsGuard.getInt(sp, "speak", 0)))};
-                segmented(c, new String[]{"Off", "Worth it only", "Every ride"}, speak[0], 6, k -> speak[0] = k);
-                label(c, "Spoken in the app language when the phone has that voice; otherwise in English.", 13, SUBTLE, "sans-serif", 6);
-                button(c, "Test the alerts", false, 12).setOnClickListener(v -> { // saves the choices above, then plays Worth it, Average, Low in turn
-                    save[0].run();
-                    AcceptService svc = AcceptService.instance;
-                    if (svc == null) Toast.makeText(this, L("Turn on the service first"), Toast.LENGTH_LONG).show();
-                    else { svc.testAlerts(testVerdict); testVerdict = (testVerdict + 2) % 3; }
-                });
-                save[0] = () -> {
-                    redraw[0] = redraw[0] || ts[0] != Math.max(0, Math.min(3, sp.contains("text_scale") ? PrefsGuard.getInt(sp, "text_scale", 0) : (sp.getBoolean("large", false) ? 1 : 0)))
-                        || hc.isChecked() != sp.getBoolean("hc", false) || taps.isChecked() != sp.getBoolean("big_taps", false);
-                    sp.edit().putInt("text_scale", ts[0]).putBoolean("hc", hc.isChecked()).putBoolean("cb_symbols", cb.isChecked())
-                        .putBoolean("big_taps", taps.isChecked())
-                        .putBoolean("voice", voice.isChecked()).putInt("speak", speak[0]).apply();
-                };
-                break;
-            }
-            case 11: { // help
-                label(c, "Quick guide", 16, TEXT, "sans-serif-medium", 0);
-                numbered(c, 1, L("Turn on Vamsify under Accessibility settings."), 10);
-                numbered(c, 2, L("Pick your driver apps and your filters in Settings."), 10);
-                numbered(c, 3, L("Tap Try a sample ride on Home to see the chips."), 10);
-                numbered(c, 4, L("Go online in your driver app and keep the screen on."), 10);
-                label(c, "What the chip colours mean", 14, TEXT, "sans-serif-medium", 14);
-                String[] legend = {"✓  " + L("Worth it") + ": " + L("pays at least your target per km."), "~  " + L("Average") + ": " + L("within 25% of your target."), "✕  " + L("Low") + ": " + L("pays well below your target.")};
-                int[] lcol = {OK, 0xFFE0A800, WARN};
-                for (int q = 0; q < 3; q++) {
-                    TextView t = label(c, legend[q], 14, lcol[q], "sans-serif-medium", 6);
-                    t.setTypeface(Typeface.DEFAULT_BOLD);
-                }
-                healthCard(root);
-                button(root, "Fix my setup", true, 12).setOnClickListener(v -> fixSetup());
-                button(root, "Replay the setup tour", false, 8).setOnClickListener(v -> { step = 0; settingsPage = -1; onboard(); });
-                save[0] = () -> { };
-                break;
-            }
-            case 12: {
-                label(c, "Leave a box empty to use the normal filter. Distances are in " + unitName(sp) + ".", 13, SUBTLE, "sans-serif", 0);
-                final EditText[][] tf = new EditText[3][3];
-                final String[] pk = {"fare", "dist", "perkm"};
-                final String[] names = {"Minimum fare (₹)", "Maximum pickup distance", "Minimum earnings per km (₹)"};
-                for (int sI = 0; sI < 3; sI++) {
-                    label(c, SLOT_NAMES[sI], 14, TEXT, "sans-serif-medium", 16);
-                    for (int kI = 0; kI < 3; kI++) {
-                        String raw = sp.getString("tp_" + SLOTS[sI] + "_" + pk[kI], "");
-                        if (kI == 1 && !raw.isEmpty()) raw = n2(toUi(sp, Double.parseDouble(raw)));
-                        tf[sI][kI] = field(c, names[kI], "", raw, num, 8);
-                    }
-                }
-                save[0] = () -> {
-                    SharedPreferences.Editor ed = sp.edit();
-                    for (int sI = 0; sI < 3; sI++) for (int kI = 0; kI < 3; kI++) {
-                        String v = tf[sI][kI].getText().toString().trim();
-                        if (kI == 1 && !v.isEmpty()) v = n4(fromUi(sp, parse(tf[sI][kI])));
-                        ed.putString("tp_" + SLOTS[sI] + "_" + pk[kI], v);
-                    }
-                    ed.apply();
-                };
-                break;
-            }
-            case 13: {
-                EditText from = field(c, "Shift starts at (hour, 0-23)", "Auto-accept only runs between the start and end hours. Leave both empty for all day.", sp.getString("shift_from", ""), num, 0);
-                EditText to = field(c, "Shift ends at (hour, 0-23)", "", sp.getString("shift_to", ""), num, 8);
-                EditText hrs = field(c, "Daily working hours limit", "Stops accepting this many hours after your first ride today. Use 0 for no limit.", sp.getString("maxhrs", "0"), num, 16);
-                EditText cool = field(c, "Pause after each accept (seconds)", "Prevents accepting two rides at once. Default 4.", sp.getString("cool", "4"), num, 16);
-                EditText rad = field(c, F("Stay within (%s) of my base", unitName(sp)), "Skips rides when your phone is farther than this from your base. Use 0 for no limit.", n2(toUi(sp, pref(sp, "radius", 0))), num, 16);
-                button(c, sp.getString("base_lat", "").isEmpty() ? "Set my base to where I am now" : "Update my base to where I am now", false, 8).setOnClickListener(v -> setBaseHere());
-                EditText score = field(c, "Minimum ride score (0-100)", "Score compares profit per km with your target; the target itself scores 50. Use 0 for no limit.", sp.getString("minscore", "0"), num, 16);
-                EditText pin = field(c, "New app PIN (digits)", sp.getString("pin", "").isEmpty() ? "Asks for this PIN when the app opens." : "A PIN is set. Leave empty to keep it.", "", num, 16);
-                if (!sp.getString("pin", "").isEmpty()) button(c, "Remove PIN", false, 8).setOnClickListener(v -> { sp.edit().remove("pin").apply(); settingsSection(13); });
-                EditText brkEvery = field(c, "Remind me to take a break every (hours)", "Reminds you after this many hours of work without a break. Use 0 for none.", sp.getString("brk_every", "0"), num, 16);
-                button(c, sp.getBoolean("break_on", false) ? "End break" : "Start break", false, 8).setOnClickListener(v -> { toggleBreak(); settingsSection(13); });
-                label(c, L("Break time today") + ": " + breakMinutesToday() + " " + L("min") + (sp.getBoolean("break_on", false) ? "  ·  " + L("auto-accept is paused") : ""), 13, SUBTLE, "sans-serif", 6);
-                save[0] = () -> sp.edit().putString("shift_from", from.getText().toString().trim()).putString("shift_to", to.getText().toString().trim())
-                    .putString("maxhrs", hrs.getText().toString()).putString("cool", cool.getText().toString())
-                    .putString("radius", n4(fromUi(sp, parse(rad)))).putString("minscore", score.getText().toString())
-                    .putString("brk_every", brkEvery.getText().toString())
-                    .putString("pin", pin.getText().toString().trim().isEmpty() ? sp.getString("pin", "") : Safety.make(pin.getText().toString().trim())).apply();
-                break;
-            }
-            case 14: {
-                label(c, "Filter profiles", 14, TEXT, "sans-serif-medium", 0);
-                label(c, "Save your current filters, then switch between them in one tap.", 13, SUBTLE, "sans-serif", 4);
-                for (int pn = 1; pn <= 3; pn++) {
-                    final int n = pn;
-                    LinearLayout r = row();
-                    Button sv = button(r, "Save " + n, false, 8), ld = button(r, sp.getString("prof_" + n, "").isEmpty() ? "Empty" : "Load " + n, false, 8);
-                    sv.setOnClickListener(v -> { saveProfile(n); Toast.makeText(this, L("Saved"), Toast.LENGTH_SHORT).show(); settingsSection(14); });
-                    ld.setOnClickListener(v -> { if (loadProfile(n)) Toast.makeText(this, L("Loaded"), Toast.LENGTH_SHORT).show(); });
-                    c.addView(r, new LinearLayout.LayoutParams(-1, -2));
-                }
-                label(c, "Backup", 14, TEXT, "sans-serif-medium", 16);
-                label(c, "Share everything (settings, rides, money) as text, and paste it back to restore.", 13, SUBTLE, "sans-serif", 4);
-                button(c, "Share backup", false, 8).setOnClickListener(v -> {
-                    Intent it = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, backupText());
-                    startActivity(Intent.createChooser(it, "Backup"));
-                });
-                button(c, "Restore from backup", false, 8).setOnClickListener(v -> {
-                    final EditText e = new EditText(this);
-                    new AlertDialog.Builder(this).setMessage(L("Paste your backup")).setView(e)
-                        .setNegativeButton(L("Cancel"), null)
-                        .setPositiveButton(L("Restore"), (d, w) -> {
-                            String err = restoreBackup(e.getText().toString());
-                            Toast.makeText(this, err == null ? L("Restored") : L(err), Toast.LENGTH_SHORT).show();
-                            if (err == null) recreate();
-                        }).show();
-                });
-                cloudBackup(c);
-                save[0] = () -> { };
-                break;
-            }
-            default: {
-                CheckBox[] boxes = appChecks(c);
-                save[0] = () -> sp.edit().putString("pkgs", pkgsFrom(boxes)).apply();
-            }
-        }
+            @Override public void onNothingSelected(AdapterView<?> p) { }
+        });
+        c.addView(langSpin, new LinearLayout.LayoutParams(-1, -2));
+        CheckBox darkBox = sw(c, "Dark mode", "dark", false, this::recreate);
+        ((LinearLayout.LayoutParams) darkBox.getLayoutParams()).topMargin = dp(8);
+        label(c, "Text size", 14, TEXT, "sans-serif-medium", 12);
+        int ts0 = Math.max(0, Math.min(3, sp.contains("text_scale") ? PrefsGuard.getInt(sp, "text_scale", 0) : (sp.getBoolean("large", false) ? 1 : 0)));
+        segmented(c, new String[]{"Normal", "Large", "Larger", "Largest"}, ts0, 6, k -> { sp.edit().putInt("text_scale", k).apply(); recreate(); });
+        sw(c, "High contrast text", "hc", false, this::recreate);
+        sw(c, "Colour-blind symbols on every rating", "cb_symbols", true, null);
+        sw(c, "Bigger buttons and tap areas", "big_taps", false, this::recreate);
+        sw(c, "Voice-first mode", "voice", false, null);
+        label(c, "Voice-first mode speaks every ride, every accept and every on/off change, and closes the trip card on its own.", 13, SUBTLE, "sans-serif", 4);
+        label(c, "Spoken alerts", 14, TEXT, "sans-serif-medium", 14);
+        segmented(c, new String[]{"Off", "Worth it only", "Every ride"}, Math.max(0, Math.min(2, PrefsGuard.getInt(sp, "speak", 0))), 6, k -> sp.edit().putInt("speak", k).apply());
+        label(c, "Spoken in the app language when the phone has that voice; otherwise in English.", 13, SUBTLE, "sans-serif", 6);
+        button(c, "Test the alerts", false, 12).setOnClickListener(v -> { // plays Worth it, Average, Low in turn
+            AcceptService svc = AcceptService.instance;
+            if (svc == null) Toast.makeText(this, L("Turn on the service first"), Toast.LENGTH_LONG).show();
+            else { svc.testAlerts(testVerdict); testVerdict = (testVerdict + 2) % 3; }
+        });
 
-        button(root, i == 11 ? "Done" : "Save changes", true, 16).setOnClickListener(v -> {
-            save[0].run();
-            if (i != 11) Toast.makeText(this, L("Changes saved"), Toast.LENGTH_SHORT).show();
-            if (redraw[0]) { recreate(); return; }
-            settingsPage = parentOf(i);
+        // ---- vehicle, fuel, costs
+        section(root, "Vehicle and fuel", null, null);
+        c = card(root, 0);
+        label(c, "My vehicle", 14, TEXT, "sans-serif-medium", 0);
+        final int vi = Math.max(0, Arrays.asList(TYPES).indexOf(sp.getString("vehicle", "Bike")));
+        segmented(c, VNAMES, vi, 8, k -> sp.edit().putString("vehicle", TYPES[k]).apply());
+        label(c, "Used when the ride type isn't shown on the request.", 13, SUBTLE, "sans-serif", 4);
+        saved(c, "Fuel price (₹ per litre)", "Current fuel price in your city.", sp.getString("petrol", "105"), 16, put("petrol"));
+        section(root, "Costs and mileage", null, null);
+        c = card(root, 0);
+        saved(c, "Bike / scooty mileage (km per litre)", "Used to work out fuel cost per km.", sp.getString("mile_Bike", "45"), 0, put("mile_Bike"));
+        saved(c, "Auto mileage (km per litre)", "Used to work out fuel cost per km.", sp.getString("mile_Auto", "25"), 16, put("mile_Auto"));
+        saved(c, "Car mileage (km per litre)", "Used to work out fuel cost per km.", sp.getString("mile_Car", "15"), 16, put("mile_Car"));
+        saved(c, "Monthly fixed costs (₹)", "EMI, insurance, phone plan. Spread evenly across the days in Insights.", sp.getString("fixed", "0"), 16, put("fixed"));
+        saved(c, "Running cost per km (₹)", "Maintenance, tyres, oil, wear. Added to fuel in every profit figure. Use 0 to ignore.", sp.getString("maint", "0"), 16, put("maint"));
+
+        section(root, "Daily goal and hours", null, null);
+        c = card(root, 0);
+        saved(c, "Daily earnings goal (₹)", "Shows progress on the home screen. Use 0 to hide.", sp.getString("goal", "0"), 0, put("goal"));
+        saved(c, "Daily hours limit (hours)", "Warns on Home when your working hours today reach this. It never stops a ride. Use 0 for no limit.", sp.getString("hours_cap", "4"), 16, put("hours_cap"));
+
+        // ---- apps and notifications
+        section(root, "Driver apps", null, null);
+        c = card(root, 0);
+        final CheckBox[] boxes = appChecks(c);
+        for (CheckBox b : boxes) b.setOnCheckedChangeListener((x, on) -> sp.edit().putString("pkgs", pkgsFrom(boxes)).apply());
+        section(root, "Popups and notifications", null, null);
+        c = card(root, 0);
+        sw(c, "Show the floating Vamsify bubble over driver apps", "bubble", true, null);
+        sw(c, "Show trip details after accepting", "trip", true, null);
+        sw(c, "Pause and resume notification", "notif", true, () -> { if (sp.getBoolean("notif", true)) askNotificationPermission(); });
+        sw(c, "Daily summary at 9 PM", "summary", true, () -> { if (sp.getBoolean("summary", true)) askNotificationPermission(); scheduleSummary(this); });
+        sw(c, "One-hand layout (main controls at the bottom)", "onehand", false, this::recreate);
+
+        // ---- base location
+        section(root, "Base location", null, null);
+        c = card(root, 0);
+        button(c, sp.getString("base_lat", "").isEmpty() ? "Set my base to where I am now" : "Update my base to where I am now", false, 0).setOnClickListener(v -> setBaseHere());
+        saved(c, F("Stay within (%s) of my base", unitName(sp)), "Skips rides when your phone is farther than this from your base. Use 0 for no limit.", kmText("radius"), 16, putKm("radius"));
+
+        // ---- safety: PIN, backup, profiles, sync, diagnostics
+        section(root, "PIN", null, null);
+        c = card(root, 0);
+        final boolean hasPin = !sp.getString("pin", "").isEmpty();
+        final EditText[] pinF = new EditText[1];
+        pinF[0] = saved(c, "New app PIN (digits)", hasPin ? "A PIN is set. Leave empty to keep it." : "Asks for this PIN when the app opens.", "", 0, t -> {
+            if (t.trim().isEmpty()) return;
+            sp.edit().putString("pin", Safety.make(t.trim())).apply();
+            pinF[0].setText("");
+            Toast.makeText(this, L("PIN saved"), Toast.LENGTH_SHORT).show();
             settings();
         });
+        if (hasPin) button(c, "Remove PIN", false, 8).setOnClickListener(v -> { sp.edit().remove("pin").apply(); settings(); });
+
+        section(root, "Backup and restore", null, null);
+        c = card(root, 0);
+        label(c, "Share everything (settings, rides, money) as text, and paste it back to restore.", 13, SUBTLE, "sans-serif", 0);
+        button(c, "Share backup", false, 8).setOnClickListener(v -> {
+            Intent it = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, backupText());
+            startActivity(Intent.createChooser(it, "Backup"));
+        });
+        button(c, "Restore from backup", false, 8).setOnClickListener(v -> {
+            final EditText e = new EditText(this);
+            new AlertDialog.Builder(this).setMessage(L("Paste your backup")).setView(e)
+                .setNegativeButton(L("Cancel"), null)
+                .setPositiveButton(L("Restore"), (d, w) -> {
+                    String err = restoreBackup(e.getText().toString());
+                    Toast.makeText(this, err == null ? L("Restored") : L(err), Toast.LENGTH_SHORT).show();
+                    if (err == null) recreate();
+                }).show();
+        });
+        cloudBackup(c);
+
+        section(root, "Filter profiles", null, null);
+        c = card(root, 0);
+        label(c, "Save your current filters, then switch between them in one tap.", 13, SUBTLE, "sans-serif", 0);
+        for (int pn = 1; pn <= 3; pn++) {
+            final int n = pn;
+            LinearLayout r = row();
+            Button sv = button(r, "Save " + n, false, 8), ld = button(r, sp.getString("prof_" + n, "").isEmpty() ? "Empty" : "Load " + n, false, 8);
+            ((LinearLayout.LayoutParams) sv.getLayoutParams()).width = 0; ((LinearLayout.LayoutParams) sv.getLayoutParams()).weight = 1; ((LinearLayout.LayoutParams) sv.getLayoutParams()).rightMargin = dp(8);
+            ((LinearLayout.LayoutParams) ld.getLayoutParams()).width = 0; ((LinearLayout.LayoutParams) ld.getLayoutParams()).weight = 1;
+            sv.setOnClickListener(v -> { saveProfile(n); Toast.makeText(this, L("Saved"), Toast.LENGTH_SHORT).show(); settings(); });
+            ld.setOnClickListener(v -> { if (loadProfile(n)) Toast.makeText(this, L("Loaded"), Toast.LENGTH_SHORT).show(); });
+            c.addView(r, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        section(root, "Diagnostics", null, null);
+        c = card(root, 0);
+        label(c, "For support. The error list holds only places in the app's code, never names, addresses or numbers. The screen text is saved only while this is on, with personal details removed.", 13, SUBTLE, "sans-serif", 0);
+        sw(c, "Save the last screen for support", "diag", false, null);
+        button(c, "Share diagnostics", false, 8).setOnClickListener(v -> startActivity(Intent.createChooser(
+            new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, diagnostics()), null)));
+
+        // ---- help and tests
+        section(root, "Help and setup", null, null);
+        healthCard(root);
+        button(root, "Fix my setup", true, 12).setOnClickListener(v -> fixSetup());
+        button(root, "Replay the setup tour", false, 8).setOnClickListener(v -> { inSettings = false; step = 0; onboard(); });
+        button(root, "Quick guide", false, 8).setOnClickListener(v -> quickGuide());
+        button(root, "Sample ride test screen", false, 8).setOnClickListener(v -> sampleRide());
+
+        section(root, "Support", null, null);
+        c = card(root, 0);
+        label(c, "If something is not working, send the details below to support. Names, addresses and numbers are removed.", 13, SUBTLE, "sans-serif", 0);
+        button(c, "Support details", false, 8).setOnClickListener(v -> supportDialog());
     }
 
     // =====================================================================
-    // shell
+    // shell: the pinned Start/Stop bar, the page, and the bottom nav share the same edges
     // =====================================================================
+    LinearLayout runBar;
+    TextView runTitle, runHelp;
+    Switch runSwitch;
+    boolean paintingRun = false;
+
+    /** The slim bar at the very top, on every screen: the app runs only while it is on. */
+    void buildRunBar() {
+        runBar = row();
+        runBar.setMinimumHeight(dp(56));
+        runBar.setPadding(dp(16), dp(8), dp(16), dp(8));
+        LinearLayout t = col();
+        runTitle = tv("App is running", 16, ON_YELLOW, "sans-serif-medium");
+        runHelp = tv("", 12, SUBTLE, "sans-serif");
+        t.addView(runTitle);
+        t.addView(runHelp);
+        runBar.addView(t, weight());
+        runSwitch = toggle(true);
+        runSwitch.setContentDescription(L("App is running"));
+        runSwitch.setMinimumHeight(dp(48));
+        runSwitch.setOnCheckedChangeListener((v, c) -> {
+            if (paintingRun) return;
+            sp.edit().putBoolean("run", c).apply();
+            paintRun();
+            if (!inSettings && tab == 0) home();
+        });
+        runBar.addView(runSwitch);
+        runBar.setOnClickListener(v -> runSwitch.toggle());
+    }
+
+    /** Colours and labels of the bar; dims and blocks the page while the app is stopped. */
+    void paintRun() {
+        boolean running = sp.getBoolean("run", true);
+        paintingRun = true;
+        runSwitch.setChecked(running);
+        paintingRun = false;
+        runBar.setBackgroundColor(running ? ACCENT : SURFACE);
+        runTitle.setText(L(running ? "App is running" : "App is stopped"));
+        runTitle.setTextColor(running ? ON_YELLOW : TEXT);
+        runHelp.setText(L(running ? "Switch off when you are not driving. Nothing is read or tracked while stopped." : "Stopped. Nothing is read or tracked until you start it."));
+        runHelp.setTextColor(running ? ON_YELLOW : SUBTLE);
+        runSwitch.setContentDescription(L(running ? "App is running" : "App is stopped"));
+        content.setAlpha(running ? 1f : 0.4f);
+        blocker.setVisibility(running ? View.GONE : View.VISIBLE);
+    }
+
+    View blocker; // sits over the page while stopped and swallows touches
+
+    void paintNav(int sel) {
+        for (int i = 0; i < nav.getChildCount(); i++) {
+            LinearLayout item = (LinearLayout) nav.getChildAt(i);
+            int c = i == sel ? ON_YELLOW : SUBTLE;
+            item.setBackground(i == sel ? shape(ACCENT, R_CONTROL, 0) : null);
+            ((ImageView) item.getChildAt(0)).setColorFilter(c);
+            ((TextView) item.getChildAt(1)).setTextColor(c);
+        }
+    }
+
     @Override protected void onCreate(Bundle b) {
         sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        Diag.init(sp);
+        applyDefaults(this, sp);
         PrefsGuard.sanitize(sp); // repair settings saved with another type by an older version
         applyTheme(sp);
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
@@ -2786,25 +2970,38 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(SURFACE);
         getWindow().getDecorView().setSystemUiVisibility(dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
             | (Build.VERSION.SDK_INT >= 26 ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0));
+        if (b != null) { tab = b.getInt("tab", 0); inSettings = b.getBoolean("settings", false); }
 
         LinearLayout frame = col();
+        frame.setBackgroundColor(BG);
+        buildRunBar();
+        frame.addView(runBar, new LinearLayout.LayoutParams(-1, -2));
+        View runLine = new View(this);
+        runLine.setBackgroundColor(LINE);
+        frame.addView(runLine, new LinearLayout.LayoutParams(-1, dp(1)));
+        FrameLayout stack = new FrameLayout(this);
         content = new FrameLayout(this);
-        frame.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        stack.addView(content, new FrameLayout.LayoutParams(-1, -1));
+        blocker = new View(this);
+        blocker.setClickable(true); // swallows touches while the app is stopped
+        stack.addView(blocker, new FrameLayout.LayoutParams(-1, -1));
+        frame.addView(stack, new LinearLayout.LayoutParams(-1, 0, 1));
 
         bottom = col();
         nav = new LinearLayout(this);
-        nav.setBackgroundColor(SURFACE); // flat bar; the open tab gets a yellow indicator
-        nav.setPadding(dp(8), dp(4), dp(8), dp(4));
+        nav.setBackgroundColor(SURFACE); // flat bar; the open tab gets a yellow block
+        nav.setPadding(dp(16), dp(4), dp(16), dp(4));
         View navLine = new View(this);
         navLine.setBackgroundColor(LINE);
         bottom.addView(navLine, new LinearLayout.LayoutParams(-1, dp(1)));
-        String[] names = {"Home", "History", "Earnings", "Settings"};
-        int[] icons = {R.drawable.ic_home, R.drawable.ic_history, R.drawable.ic_wallet, R.drawable.ic_settings};
+        String[] names = {"Home", "Rules", "Trips", "Insights"};
+        int[] icons = {R.drawable.ic_home, R.drawable.ic_tune, R.drawable.ic_history, R.drawable.ic_trending_up};
         for (int i = 0; i < 4; i++) {
             final int idx = i;
             LinearLayout item = col();
             item.setGravity(Gravity.CENTER);
-            item.setPadding(0, dp(8), 0, dp(8)); // tall enough for a 48dp touch target
+            item.setMinimumHeight(dp(56));
+            item.setPadding(0, dp(8), 0, dp(8));
             ImageView ic = new ImageView(this);
             ic.setImageResource(icons[i]);
             LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(dp(24), dp(24));
@@ -2814,34 +3011,60 @@ public class MainActivity extends Activity {
             t.setGravity(Gravity.CENTER);
             t.setPadding(0, dp(2), 0, 0);
             item.addView(t, new LinearLayout.LayoutParams(-1, -2));
-            item.setOnClickListener(v -> { detailT = 0; if (idx == 3) settingsPage = -1; show(idx); });
+            item.setOnClickListener(v -> { detailT = 0; show(idx); });
             LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(0, -2, 1);
-            nl.leftMargin = nl.rightMargin = dp(3);
+            if (i > 0) nl.leftMargin = dp(8);
             nav.addView(item, nl);
         }
         bottom.addView(nav, new LinearLayout.LayoutParams(-1, -2));
         frame.addView(bottom, new LinearLayout.LayoutParams(-1, -2));
         setContentView(frame);
         scheduleSummary(this);
-        if (sp.getBoolean("onboarded", false)) show(0); else onboard();
+        if (sp.getBoolean("onboarded", false)) { if (inSettings) openSettings(); else show(tab); } else onboard();
     }
 
-    /** Back goes up one level: settings page to the settings list, any tab to Home, a setup step to the previous one. Only Home exits. */
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("tab", tab); out.putBoolean("settings", inSettings);
+    }
+
+    final SharedPreferences.OnSharedPreferenceChangeListener guardListener = (p, key) -> {
+        if ("guard".equals(key) && !inSettings && tab == 0 && sp.getBoolean("onboarded", false) && detailT == 0) home();
+    };
+
+    void show(int t) {
+        flush();
+        tab = t; inSettings = false; presetMsg = null;
+        bottom.setVisibility(View.VISIBLE);
+        runBar.setVisibility(View.VISIBLE);
+        paintNav(t);
+        paintRun();
+        if (t == 0) home(); else if (t == 1) rules(); else if (t == 2) trips(); else insightsPage();
+    }
+
+    /** Back goes up one level: the settings sheet, a ride's details or any tab returns to Home; a setup step to the previous one. Only Home exits. */
     @Override public void onBackPressed() {
         if (!sp.getBoolean("onboarded", false)) {          // first-run setup
             if (step > 0) { step--; onboard(); return; }
             super.onBackPressed();
             return;
         }
-        if (tab == 3 && settingsPage >= 0) { settingsPage = parentOf(settingsPage); settings(); return; }
-        if (tab == 1 && detailT > 0) { detailT = 0; history(); return; }
+        if (inSettings) { show(0); return; }
+        if (tab == 2 && detailT > 0) { detailT = 0; trips(); return; }
         if (tab != 0) { show(0); return; }
         super.onBackPressed();
     }
 
+    @Override protected void onPause() {
+        flush();
+        sp.unregisterOnSharedPreferenceChangeListener(guardListener);
+        super.onPause();
+    }
+
     @Override protected void onResume() {
         super.onResume();
-        if (sp.getBoolean("onboarded", false)) show(tab); else onboard(); // refresh service status and history
+        sp.registerOnSharedPreferenceChangeListener(guardListener);
+        if (sp.getBoolean("onboarded", false)) { if (inSettings) { paintRun(); settings(); } else show(tab); } else onboard(); // refresh service status and history
         askPin(); // every time the app comes to the front, not only when it starts (onStop locks it again)
     }
 }

@@ -31,6 +31,7 @@ final class Redact {
     static String field(String s, boolean clickable, Profile p) {
         if (s == null || s.isEmpty() || s.equals("null")) return s;
         String t = s.trim();
+        if (t.startsWith("<text ")) return t; // already removed
         boolean shape = t.length() <= KEEP_MAX && !PHONE.matcher(t).find() && !EMAIL.matcher(t).find()
             && (p.fare.matcher(t).find() || p.dist.matcher(t).find() || p.mins.matcher(t).find());
         boolean label = clickable && t.length() <= KEEP_MAX && !PHONE.matcher(t).find() && !EMAIL.matcher(t).find();
